@@ -1,62 +1,247 @@
-# ML2DAC: Meta-learning to Democratize AutoML for Clustering Analyses
+# ML2DAC: Meta-Learning to Democratize AutoML for Clustering Analyses
 
-This repository contains the prototypical implementation of our ML2DAC approach. To address the combined algorithm
-selection and hyperparameter optimization, so-called CASH problem, analysts typically execute various clustering
-configurations, i.e., clustering algorithms with their hyperparameter settings. Thereby, especially novice analysts face
-several challenges. Hence, we use meta-learning to support especially novice analysts with these challenges, so that
-they obtain valuable clustering results in a short time frame. We use meta-learning to (a) select a cluster validity
-index, (b)  select configurations in form of warmstart configurations efficiently, and (c) select suitable clustering
-algorithms.
+> **Looking for the code used in the paper?** The original research implementation (Python 3.9,
+> SMAC-based, including all experiment scripts) is preserved unchanged on the
+> [`paper`](https://github.com/tschechlovdev/ml2dac/tree/paper) branch. The `main` branch contains a
+> modernized re-implementation for Python 3.11+ (see [Relationship to the paper](#relationship-to-the-paper)).
+> The SIGMOD '23 reproducibility artifact is additionally available on the
+> [`reproducibility`](https://github.com/tschechlovdev/ml2dac/tree/reproducibility) branch.
 
-## Reproducibility
+ML2DAC is an AutoML approach for **clustering without labels**. Analysts have to solve the
+*combined algorithm selection and hyperparameter optimization* (CASH) problem: which of many
+clustering algorithms, with which hyperparameters, judged by which cluster validity index (CVI)?
+Novice analysts in particular struggle with this. ML2DAC uses **meta-learning** on past clustering
+evaluations to
 
-For reproducing our experiments, please switch to the branch "reproducibility" and see the ``reproducibility.md``
-for more detailed instructions.
+1. **select a CVI** that is likely to agree with the (unknown) ground truth of the new dataset, and
+2. **select warmstart configurations** that performed well on similar datasets,
 
-### Overview
+so that analysts obtain a good clustering in a short time. (The paper additionally describes
+meta-learned pruning of the search space; see
+[Relationship to the paper](#relationship-to-the-paper).)
 
-Our repository contains several modules. In the following, we briefly describe each of the modules in the "src/"
-Directory:
+## Contents
 
-- "ClusteringCS/": Defines the configuration space. Here, we rely on nine different sklearn clustering algorithms and
-  their hyperparameters. See `ALGORITHMS_MAP` in `ClusteringCS` for more details regarding each algorithm and its
-  hyperparameter space.
-- "ClusterValidityIndices/": Contains the seven Cluster Validity Indices that we use in our evaluation. It is easy to
-  add more indices in the `CVIHandler.py` file.
-- "Examples/": Contains an example python Notebook that shows how to use our approach.
-- "Experiments/": Contains the code for running our experiments from our paper. It also contains the code for
-  synthetically generating the data that we use. The folder is further split into synthetic and real-world experiments.
-  The implementations for the baselines are contained in the respective experiments folder.
-- "MetaLearning": Contains the code for our learning phase (`LearningPhase.py`) and our application
-  phase (`ApplicationPhase.py`). Further, it contains a script ``MetaFeatureExtractor.py`` that implements some of the
-  metafeatures and uses the pymfe library to extract various sets of metafeatures.
-- "MetaKnowledgeRepository": Here we provide the knowledge of our learning phase that we built and use in our
-  experiments. To create the MetaKnowledgeRepository (MKR), the ``LearningPhase.py`` script has to be executed. MKR
-  contains three parts: the (1) meta-features, (2) evaluated configurations, and (3) the classification mode (CM) to
-  predict a CVI. The dataset repository that we use to create the MKR can be found in the script ``DataGeneration.py``.
-  For more information of our learning phase and how to build the MKR, we refer to our paper.
-- "Optimizer/": We implement different optimizers for clustering in this module using the SMAC library. For our
-  evaluation, we rely on Bayesian optimization as it is a model-based optimizer and thus benefits from the warmstarting
-  configurations.
-- "Utils/": Contains several utility functions.
+- [Relationship to the paper](#relationship-to-the-paper)
+- [How it works](#how-it-works)
+- [Architecture](#architecture)
+- [Installation](#installation)
+- [Quick start](#quick-start)
+- [Streamlit UI](#streamlit-ui)
+- [Package layout](#package-layout)
+- [Data in this repository](#data-in-this-repository)
+- [Development](#development)
+- [Citation](#citation)
 
-Furthermore, we provide the results of our evaluation (Section 7) as CSV files in the folder 
-"ml2dac/evaluation_results".
+## Relationship to the paper
 
-### Installation
+| Branch | Content |
+| --- | --- |
+| [`paper`](https://github.com/tschechlovdev/ml2dac/tree/paper) | Implementation **as used in the paper**: Python 3.9, SMAC, `src/ClusteringCS`, `src/MetaLearning`, `src/Experiments`, … Use this branch to inspect or reproduce the published implementation. |
+| [`reproducibility`](https://github.com/tschechlovdev/ml2dac/tree/reproducibility) | SIGMOD reproducibility artifact with step-by-step instructions (`reproducibility.md`). |
+| `main` | Modernized library (this README): Python 3.11+, current scikit-learn/NumPy/pandas, Optuna and SMAC backends, tests, Streamlit UI, pre-built MKR. |
 
-To install the ml2dac API, you require Python 3.9 and a Linux environment with Ubuntu >= 16.04. You can find and install
-the required libraries from the `requirements.txt` file. To install you have to follow these steps:
+The modernization keeps the core idea of the paper (meta-feature based CVI prediction, KD-tree
+based warmstart selection, optimization over a conditional search space of nine clustering
+algorithms) but is **not** a bit-exact reproduction of the paper's experiments. Differences
+include the optimizer backend (Optuna TPE by default instead of SMAC), a newly generated synthetic
+default MKR, and the fact that search-space pruning is user-controlled (`algorithms`,
+`max_clusters`) instead of meta-learned. Results reported in the paper, and the experiment code
+that produced them, belong to the `paper` branch.
 
-- Clone this repo in a directory of your choice
-- "sudo apt-get install build-essential swig"
-- "sudo apt-get install python3.9-dev"
-- Go into the ml2dac directory
-- Add the project path to your system python path. On ubuntu you can achieve this by "export PYTHONPATH=$PYTHONPATH:
-  /path/to/ml2dac/src"
-- (Optional) If you want to use it as a python library within pip:
-    - Run "python3 setup.py bdist_wheel"
-    - There should be a "dist" directory in the ml2dac directory --> navigate into it
-    - Run "pip3 install lib.wheel" where lib is something with ml2dac
+## How it works
 
-Now you should be able to use the library. You can test it by checking out the examples.
+ML2DAC has an **offline learning phase** and an **online application phase**.
+
+**Learning phase** (done once; the result is the Meta-Knowledge Repository, MKR)
+
+1. Take a repository of datasets with ground-truth labels.
+2. Extract **meta-features** of each dataset (statistical, nearest-neighbour, PCA, Hopkins
+   statistic, optionally `pymfe`).
+3. Evaluate a pool of random clustering configurations on each dataset, rate them with every
+   internal CVI and with the external ARI against the ground truth.
+4. The CVI whose scores correlate best (Spearman) with the ARI is the dataset's best CVI. For
+   every CVI, the top configurations are stored as warmstart candidates.
+
+**Application phase** (for a new, unlabeled dataset)
+
+1. Extract the meta-features of the new dataset.
+2. A **classifier** (random forest) trained on the MKR predicts the best-suited internal CVI.
+3. A **KD-tree** over the meta-features retrieves the most similar meta-datasets; their best
+   configurations for the chosen CVI become **warmstart configurations**.
+4. An **optimizer** (Optuna TPE, random search or SMAC) searches the conditional search space of
+   9 clustering algorithms, starting with the warmstarts and maximising the chosen CVI.
+5. The best configuration and its clustering are returned.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Offline["Learning phase (offline)"]
+        D[(Meta-datasets<br/>with labels)] --> MFE1[Meta-feature<br/>extraction]
+        D --> EV1[Evaluate configurations<br/>internal CVIs vs. ARI]
+        MFE1 --> MKR[(Meta-Knowledge<br/>Repository)]
+        EV1 --> MKR
+    end
+
+    subgraph Online["Application phase (online)"]
+        X[/New dataset X/] --> MFE2[Meta-feature<br/>extraction]
+        MFE2 --> CVIP[CVI prediction<br/>random forest]
+        MFE2 --> KNN[Similar datasets<br/>KD-tree]
+        MKR --> CVIP
+        MKR --> KNN
+        KNN --> WS[Warmstart<br/>configurations]
+        CVIP --> OPT
+        WS --> OPT[Optimizer<br/>Optuna / Random / SMAC]
+        SS[Search space<br/>9 algorithms] --> OPT
+        OPT <--> EVAL[Configuration evaluation<br/>run algorithm + CVI]
+        OPT --> RES[/ML2DACResult<br/>best config, labels, history/]
+    end
+```
+
+Module dependencies inside the package:
+
+```mermaid
+flowchart TD
+    ui[ui<br/>Streamlit app, plots, data generators] --> meta
+    experiments[experiments<br/>warm vs. cold start] --> meta
+    meta[meta_learning<br/>ML2DAC, MKR, learning phase,<br/>meta-feature extractor] --> opt
+    meta --> cs
+    meta --> cvis
+    opt[optimizers<br/>Optuna, random, SMAC] --> cs
+    cs[clustering_cs<br/>search space + evaluation] --> cvis
+    cvis[cvis<br/>internal + external indices]
+```
+
+Key design decisions:
+
+- **One optimizer interface.** Optuna (TPE), random search and SMAC implement the same
+  `Optimizer` abstraction and accept warmstart configurations, so backends are interchangeable
+  and warm vs. cold start (`n_warmstarts=0`) can be compared directly.
+- **Uniform "larger is better" CVIs.** Davies-Bouldin and COP are sign-flipped inside the
+  optimizer. Degenerate clusterings (single cluster, mostly noise, estimator failures) receive a
+  failure score instead of raising.
+- **No pickles.** The MKR is a gzip-compressed JSON file; the scaler, KD-tree and classifier are
+  derived deterministically at load time.
+- **Works out of the box.** A pre-built MKR (150 synthetic meta-datasets) ships with the package.
+
+## Installation
+
+Requires Python 3.11 or newer.
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev,ui]"      # library + tests + Streamlit UI
+pip install -e ".[smac]"        # optional: SMAC3 optimizer backend
+```
+
+## Quick start
+
+```python
+from ml2dac import ML2DAC
+from ml2dac.ui.data_generator import generate_dataset
+
+X, y = generate_dataset("blobs", n_samples=300, n_clusters=4, noise=0.5)
+
+result = ML2DAC().fit(X, n_trials=30)  # CVI predicted, 5 warmstarts, Optuna
+print(result.cvi, result.best_config, result.best_score)
+print(result.evaluate(y))  # internal CVIs + ARI/AMI/... if labels are given
+labels = result.labels
+```
+
+Useful options of `ML2DAC.fit`:
+
+| Argument | Meaning |
+| --- | --- |
+| `cvi="auto"` / `"silhouette"`, … | predict the CVI with meta-learning or fix it manually |
+| `n_warmstarts` | warmstart configurations taken from similar meta-datasets (`0` = cold start) |
+| `algorithms`, `max_clusters` | prune the search space |
+| `time_limit`, `n_trials` | optimization budget |
+| `callback` | called with every finished trial (progress reporting) |
+
+`ML2DAC(optimizer="optuna" | "random" | "smac", seed=…, mkr=…)` selects the backend,
+random seed and MKR. See [`examples/demo_clustering.py`](examples/demo_clustering.py) for a
+runnable tour including warmstart-vs-coldstart comparison
+(`ml2dac.experiments.compare_warm_cold`).
+
+### Building your own MKR (learning phase)
+
+```python
+from ml2dac import ML2DAC, MetaKnowledgeRepository
+from ml2dac.meta_learning import LearningPhase
+
+mkr = LearningPhase(n_configs=60, top_k=3).build([("name", X, y_true), ...])
+mkr.save("my_mkr.json.gz")
+model = ML2DAC(MetaKnowledgeRepository.load("my_mkr.json.gz"))
+```
+
+The default MKR can be rebuilt with `ml2dac-build-mkr --n-datasets 150 --n-configs 40`.
+
+## Streamlit UI
+
+```bash
+ml2dac-ui                       # or: streamlit run src/ml2dac/ui/app.py
+```
+
+The server binds to `127.0.0.1` by default (`ml2dac-ui --host … --port …` to change).
+
+* **Dataset** — synthetic generators (Gaussian, anisotropic and varied-variance blobs, moons,
+  circles, `make_classification`) with controls for sample/feature/cluster count, noise and
+  seed, or upload your own CSV (optional ground-truth label column).
+* **AutoML configuration** — auto-predicted vs. manual CVI, optimizer backend, number of
+  iterations and warmstarts, algorithm subset / maximum number of clusters (search-space
+  pruning), optional cold-start comparison.
+* **Results** — 2D/3D Plotly scatter plots (raw data, ground truth, predicted clusters),
+  live progress bar, best configuration, convergence curve, CVI prediction probabilities and
+  the full optimization history.
+* **Benchmark** — Silhouette, Davies-Bouldin, Calinski-Harabasz and DBCV of the result,
+  ARI/AMI when ground truth exists, plus warm- vs. cold-start summary.
+
+## Package layout
+
+```
+src/ml2dac/
+├── clustering_cs/   9 algorithms, conditional search space, configuration evaluation
+├── cvis/            internal (Silhouette, DB, CH, Dunn, DBCV, COP, Coggins-Jain)
+│                    and external (ARI, AMI, homogeneity, completeness, V, FM) indices
+├── meta_learning/   meta-features, MKR, learning phase, application phase (ML2DAC)
+├── optimizers/      Optuna (TPE), random search, SMAC behind one interface
+├── experiments/     warm- vs. cold-start benchmark
+├── ui/              Streamlit app, Plotly figures, dataset generators
+└── data/            pre-built default MKR
+```
+
+The nine supported clustering algorithms are KMeans, MiniBatchKMeans, Gaussian mixture,
+Agglomerative (Ward), Birch, Spectral, DBSCAN, MeanShift and Affinity Propagation.
+
+## Data in this repository
+
+- [`evaluation_results/`](evaluation_results) — CSV results of the paper's evaluation
+  (Section 7), stored with Git LFS.
+- [`real_world_data/`](real_world_data) — real-world datasets used in the paper's evaluation.
+- [`ml2dac-modernization-plan.md`](ml2dac-modernization-plan.md) — plan and status of the
+  modernization effort.
+
+## Development
+
+```bash
+pytest                      # full suite (unit, integration, UI via streamlit.testing)
+pytest -m "not slow"        # skip the slower end-to-end tests
+ruff check . && ruff format --check .
+```
+
+## Citation
+
+If you use ML2DAC, please cite the paper:
+
+```bibtex
+@article{TrederTschechlov2023ML2DAC,
+  author  = {Treder-Tschechlov, Dennis and Fritz, Manuel and Schwarz, Holger and Mitschang, Bernhard},
+  title   = {{ML2DAC}: Meta-Learning to Democratize AutoML for Clustering Analysis},
+  journal = {Proceedings of the ACM on Management of Data},
+  volume  = {1},
+  number  = {2},
+  year    = {2023},
+  doi     = {10.1145/3589289}
+}
+```

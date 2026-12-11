@@ -1,0 +1,118 @@
+"""Plotly figures and tables for the Streamlit UI (importable without Streamlit)."""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+from sklearn.decomposition import PCA
+
+from ml2dac.clustering_cs import FAILURE_SCORE
+from ml2dac.cvis import CVIHandler
+
+#: CVIs shown in the benchmark summary table.
+SUMMARY_CVIS = ("silhouette", "davies_bouldin", "calinski_harabasz", "dbcv")
+NOISE_NAME = "noise"
+
+
+def project(X: np.ndarray, n_components: int) -> np.ndarray:
+    """Return ``n_components`` plotting coordinates (original axes if ``X`` is that small,
+    otherwise a PCA projection; missing axes are filled with zeros)."""
+    X = np.asarray(X, dtype=float)
+    if n_components not in (2, 3):
+        raise ValueError("n_components must be 2 or 3")
+    if X.shape[1] == 1:
+        X = np.column_stack([X, np.zeros(len(X))])
+    if X.shape[1] <= n_components:
+        coords = X
+    else:
+        coords = PCA(n_components=n_components, random_state=0).fit_transform(X)
+    if coords.shape[1] < n_components:
+        coords = np.column_stack([coords, np.zeros((len(coords), n_components - coords.shape[1]))])
+    return coords
+
+
+def _label_names(labels: np.ndarray) -> list[str]:
+    return [NOISE_NAME if int(v) == -1 else f"cluster {int(v)}" for v in labels]
+
+
+def scatter_figure(
+    X: np.ndarray, labels: np.ndarray | None, title: str, dims: int = 2
+) -> go.Figure:
+    """2D/3D scatter plot coloured by ``labels`` (``None`` = uncoloured raw data)."""
+    coords = project(X, dims)
+    axes = ["x", "y", "z"][:dims]
+    frame = pd.DataFrame(coords, columns=axes)
+    if labels is None:
+        frame["group"] = "data"
+    else:
+        labels = np.asarray(labels)
+        if labels.shape[0] != len(frame):
+            raise ValueError("labels must have one entry per row of X")
+        frame["group"] = _label_names(labels)
+        order = sorted(set(frame["group"]), key=lambda g: (g == NOISE_NAME, g))
+        frame["group"] = pd.Categorical(frame["group"], categories=order)
+    kwargs = {"color": "group", "title": title, "opacity": 0.85}
+    if dims == 3:
+        fig = px.scatter_3d(frame, x="x", y="y", z="z", **kwargs)
+        fig.update_traces(marker={"size": 3})
+    else:
+        fig = px.scatter(frame, x="x", y="y", **kwargs)
+        fig.update_traces(marker={"size": 7})
+    fig.update_layout(legend_title_text="", margin={"l": 0, "r": 0, "t": 40, "b": 0})
+    if labels is None:
+        fig.update_layout(showlegend=False)
+    return fig
+
+
+def convergence_figure(history: pd.DataFrame, cvi: str) -> go.Figure:
+    """Score per trial (valid trials) and best-so-far curve; warmstart trials are highlighted."""
+    fig = go.Figure()
+    valid = history[history["valid"]]
+    regular = valid[~valid["warmstart"]]
+    warm = valid[valid["warmstart"]]
+    fig.add_trace(
+        go.Scatter(
+            x=regular["trial"], y=regular["score"], mode="markers", name="trial",
+            marker={"size": 7, "opacity": 0.6},
+            text=regular["algorithm"], hovertemplate="trial %{x}<br>%{text}<br>score %{y:.4f}",
+        )
+    )  # fmt: skip
+    if len(warm):
+        fig.add_trace(
+            go.Scatter(
+                x=warm["trial"], y=warm["score"], mode="markers", name="warmstart",
+                marker={"size": 10, "symbol": "diamond"},
+                text=warm["algorithm"], hovertemplate="trial %{x}<br>%{text}<br>score %{y:.4f}",
+            )
+        )  # fmt: skip
+    finite_best = history["best_so_far"].where(history["best_so_far"] > FAILURE_SCORE)
+    fig.add_trace(
+        go.Scatter(x=history["trial"], y=finite_best, mode="lines", name="best so far",
+                   line={"shape": "hv", "width": 3})
+    )  # fmt: skip
+    fig.update_layout(
+        title="Convergence",
+        xaxis_title="iteration",
+        yaxis_title=f"{cvi} (larger is better)",
+        margin={"l": 0, "r": 0, "t": 40, "b": 0},
+    )
+    return fig
+
+
+def benchmark_table(
+    X: np.ndarray, labels: np.ndarray, labels_true: np.ndarray | None = None
+) -> pd.DataFrame:
+    """Internal CVIs (and ARI/AMI with ground truth) of a clustering as a one-row table.
+
+    Internal CVIs are shown with their natural orientation (Davies-Bouldin: lower is better).
+    """
+    handler = CVIHandler()
+    row = {name: handler.raw(name, X, labels) for name in SUMMARY_CVIS}
+    if labels_true is not None:
+        row["ARI"] = handler.external("ari", labels_true, labels)
+        row["AMI"] = handler.external("ami", labels_true, labels)
+    row["n_clusters"] = float(len(np.unique(labels[labels != -1])))
+    row["noise_fraction"] = float(np.mean(labels == -1))
+    return pd.DataFrame([row])
