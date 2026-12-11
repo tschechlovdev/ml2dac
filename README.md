@@ -185,6 +185,8 @@ ml2dac-ui                       # or: streamlit run src/ml2dac/ui/app.py
 
 The server binds to `127.0.0.1` by default (`ml2dac-ui --host … --port …` to change).
 
+![ML2DAC Streamlit UI](assets/ui_screenshot.png)
+
 * **Dataset** — synthetic generators (Gaussian, anisotropic and varied-variance blobs, moons,
   circles, `make_classification`) with controls for sample/feature/cluster count, noise and
   seed, or upload your own CSV (optional ground-truth label column).
@@ -219,8 +221,6 @@ Agglomerative (Ward), Birch, Spectral, DBSCAN, MeanShift and Affinity Propagatio
 - [`evaluation_results/`](evaluation_results) — CSV results of the paper's evaluation
   (Section 7), stored with Git LFS.
 - [`real_world_data/`](real_world_data) — real-world datasets used in the paper's evaluation.
-- [`ml2dac-modernization-plan.md`](ml2dac-modernization-plan.md) — plan and status of the
-  modernization effort.
 
 ## Development
 
