@@ -116,6 +116,7 @@ def test_optuna_suggest_matches_space() -> None:
 
 
 def test_configspace_has_conditional_structure() -> None:
+    pytest.importorskip("ConfigSpace")
     space = SearchSpace(6, ["kmeans", "dbscan"])
     cs = space.to_configspace()
     names = set(cs.keys())

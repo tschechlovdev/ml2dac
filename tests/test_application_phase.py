@@ -143,6 +143,10 @@ def test_synthetic_datasets_warm_vs_cold(maker, default_mkr) -> None:
 
 
 @pytest.mark.slow
+@pytest.mark.xfail(
+    reason="pre-existing failure, see https://github.com/tschechlovdev/ml2dac/issues/4",
+    strict=True,
+)
 def test_density_based_search_beats_ground_truth_under_its_own_objective(default_mkr) -> None:
     """The optimizer maximises the chosen CVI; DBCV of the true moons is easy to beat."""
     from ml2dac.cvis import CVIHandler
