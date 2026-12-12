@@ -13,3 +13,6 @@ smac3_output/
 .env.*
 .DS_Store
 .bob/tmp/
+
+# demo recordings
+demo/output/
