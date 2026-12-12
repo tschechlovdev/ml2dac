@@ -11,6 +11,8 @@ import pytest
 from ml2dac.clustering_cs import (
     ALGORITHM_NAMES,
     FAILURE_SCORE,
+    MAX_NOISE_FRACTION,
+    NOISE_WEIGHTED_CVIS,
     ClusteringEvaluator,
     SearchSpace,
     config_key,
@@ -163,6 +165,48 @@ def test_evaluator_direction_and_failures(blobs) -> None:
     # one huge cluster only -> degenerate
     one = {"algorithm": "dbscan", "params": {"eps": 3.0, "min_samples": 2}}
     assert not ClusteringEvaluator(X * 0.01, space)(one).valid
+
+
+def _dbscan_with_noise(blobs):
+    """A DBSCAN configuration on ``blobs`` that labels some, but not too many, points as noise."""
+    X, _ = blobs
+    config = {"algorithm": "dbscan", "params": {"eps": 0.4, "min_samples": 8}}
+    labels = run_config(config, X, SearchSpace(6), seed=0)
+    noise = float(np.mean(labels == -1))
+    assert 0.05 < noise <= MAX_NOISE_FRACTION, noise  # precondition of the noise tests
+    return config, labels, noise
+
+
+@pytest.mark.parametrize("cvi", sorted(NOISE_WEIGHTED_CVIS))
+def test_noise_points_count_as_zero_for_bounded_cvis(cvi, blobs) -> None:
+    from ml2dac.cvis import CVIHandler
+
+    X, _ = blobs
+    config, labels, noise = _dbscan_with_noise(blobs)
+    raw = CVIHandler().score(cvi, X, labels)  # noise removed before scoring
+    result = ClusteringEvaluator(X, SearchSpace(6), cvi=cvi)(config)
+    assert result.valid
+    assert result.score == pytest.approx(raw * (1.0 - noise))
+
+
+def test_unbounded_cvis_are_not_noise_weighted(blobs) -> None:
+    from ml2dac.cvis import CVIHandler
+
+    X, _ = blobs
+    config, labels, _ = _dbscan_with_noise(blobs)
+    result = ClusteringEvaluator(X, SearchSpace(6), cvi="calinski_harabasz")(config)
+    assert result.score == pytest.approx(CVIHandler().score("calinski_harabasz", X, labels))
+
+
+def test_max_clusters_applies_to_algorithms_without_a_cluster_parameter(blobs) -> None:
+    X, _ = blobs
+    # small eps -> DBSCAN finds many small clusters; the limit must also hold for it
+    config = {"algorithm": "dbscan", "params": {"eps": 0.2, "min_samples": 2}}
+    n_found = ClusteringEvaluator(X, SearchSpace(30), cvi="silhouette")(config).n_clusters
+    assert n_found > 4
+    result = ClusteringEvaluator(X, SearchSpace(4), cvi="silhouette")(config)
+    assert not result.valid and result.score == FAILURE_SCORE
+    assert result.n_clusters == n_found  # still reported for the history
 
 
 def test_failing_cvi_makes_configuration_invalid_instead_of_raising(blobs) -> None:
