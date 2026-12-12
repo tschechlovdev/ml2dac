@@ -56,17 +56,19 @@ def compare_warm_cold(
     cvi: str = "auto",
     optimizer: str = "optuna",
     seed: int = 0,
+    normalize: bool = True,
     **fit_kwargs,
 ) -> WarmColdComparison:
     """Run ML2DAC twice on ``X``: with ``n_warmstarts`` warmstarts and without any.
 
     Both runs use the same CVI (predicted once if ``cvi="auto"``), optimizer and seed.
+    ``normalize=False`` keeps ``X`` as it is (e.g. after explicit preprocessing).
     """
     mkr = mkr or MetaKnowledgeRepository.default()
-    warm = ML2DAC(mkr, optimizer=optimizer, seed=seed).fit(
+    warm = ML2DAC(mkr, optimizer=optimizer, seed=seed, normalize=normalize).fit(
         X, n_trials=n_trials, n_warmstarts=n_warmstarts, cvi=cvi, **fit_kwargs
     )
-    cold = ML2DAC(mkr, optimizer=optimizer, seed=seed).fit(
+    cold = ML2DAC(mkr, optimizer=optimizer, seed=seed, normalize=normalize).fit(
         X, n_trials=n_trials, n_warmstarts=0, cvi=warm.cvi, **fit_kwargs
     )
     return WarmColdComparison(warm=warm, cold=cold)

@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import html
+import re
+
 import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 from sklearn.decomposition import PCA
 
 from ml2dac.clustering_cs import FAILURE_SCORE
@@ -14,6 +18,13 @@ from ml2dac.cvis import CVIHandler
 #: CVIs shown in the benchmark summary table.
 SUMMARY_CVIS = ("silhouette", "davies_bouldin", "calinski_harabasz", "dbcv")
 NOISE_NAME = "noise"
+
+_MD_SPECIAL = re.compile(r"([\\`*_{}\[\]()<>#+\-.!|~$:])")
+
+
+def md_escape(text: object) -> str:
+    """Escape user-provided text (column names, values) before rendering it as Markdown."""
+    return _MD_SPECIAL.sub(r"\\\1", str(text))
 
 
 def project(X: np.ndarray, n_components: int) -> np.ndarray:
@@ -116,3 +127,28 @@ def benchmark_table(
     row["n_clusters"] = float(len(np.unique(labels[labels != -1])))
     row["noise_fraction"] = float(np.mean(labels == -1))
     return pd.DataFrame([row])
+
+
+def feature_comparison_figure(
+    before: pd.Series | np.ndarray, after: np.ndarray, name: str, scaling: str
+) -> go.Figure:
+    """Histograms of one feature before (raw, missing values left out) and after preprocessing."""
+    raw = pd.to_numeric(pd.Series(before), errors="coerce")
+    n_missing = int(raw.isna().sum())
+    fig = make_subplots(
+        rows=1,
+        cols=2,
+        subplot_titles=(
+            f"before (raw{f', {n_missing} missing' if n_missing else ''})",
+            f"after ({scaling} scaling)" if scaling != "none" else "after",
+        ),
+    )
+    fig.add_trace(go.Histogram(x=raw.dropna(), nbinsx=40, name="before"), row=1, col=1)
+    fig.add_trace(go.Histogram(x=np.asarray(after), nbinsx=40, name="after"), row=1, col=2)
+    fig.update_layout(
+        title=f"Feature '{html.escape(str(name))}'",  # Plotly renders some HTML tags
+        showlegend=False,
+        margin={"l": 0, "r": 0, "t": 60, "b": 0},
+        bargap=0.05,
+    )
+    return fig

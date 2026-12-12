@@ -105,6 +105,7 @@ src/ml2dac/
 ├── cvis/            internal and external cluster validity indices
 ├── meta_learning/   meta-features, MKR, learning phase, application phase (ML2DAC)
 ├── optimizers/      Optuna, random search, SMAC behind one interface
+├── preprocessing/   manual, transparent preprocessing pipeline with step reports
 ├── experiments/     warm- vs. cold-start benchmark
 ├── ui/              Streamlit app, Plotly figures, dataset generators
 └── data/            pre-built default MKR

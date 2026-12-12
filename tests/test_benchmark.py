@@ -40,3 +40,11 @@ def test_compare_pads_runs_of_unequal_length(blobs, default_mkr) -> None:
     comparison.cold.optimization.trials = comparison.cold.optimization.trials[:4]
     curve = comparison.convergence()
     assert len(curve) == 6 and curve["coldstart"].iloc[-1] == curve["coldstart"].iloc[3]
+
+
+def test_compare_warm_cold_can_skip_internal_scaling(blobs, default_mkr) -> None:
+    X, _ = blobs
+    X = X * 100.0
+    comparison = compare_warm_cold(X, default_mkr, n_trials=3, normalize=False)
+    np.testing.assert_allclose(comparison.warm.X_normalized, X)
+    np.testing.assert_allclose(comparison.cold.X_normalized, X)

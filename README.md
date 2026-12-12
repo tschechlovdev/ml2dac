@@ -85,7 +85,9 @@ flowchart LR
     end
 
     subgraph Online["Application phase (online)"]
-        X[/New dataset X/] --> MFE2[Meta-feature<br/>extraction]
+        RAW[/New raw table/] --> PRE[Preprocessing<br/>manual, explicit]
+        PRE --> X[/Feature matrix X/]
+        X --> MFE2[Meta-feature<br/>extraction]
         MFE2 --> CVIP[CVI prediction<br/>random forest]
         MFE2 --> KNN[Similar datasets<br/>KD-tree]
         MKR --> CVIP
@@ -104,6 +106,7 @@ Module dependencies inside the package:
 ```mermaid
 flowchart TD
     ui[ui<br/>Streamlit app, plots, data generators] --> meta
+    ui --> pre[preprocessing<br/>explicit pipeline + step reports]
     experiments[experiments<br/>warm vs. cold start] --> meta
     meta[meta_learning<br/>ML2DAC, MKR, learning phase,<br/>meta-feature extractor] --> opt
     meta --> cs
@@ -189,7 +192,14 @@ The server binds to `127.0.0.1` by default (`ml2dac-ui --host … --port …` to
 
 * **Dataset** — synthetic generators (Gaussian, anisotropic and varied-variance blobs, moons,
   circles, `make_classification`) with controls for sample/feature/cluster count, noise and
-  seed, or upload your own CSV (optional ground-truth label column).
+  seed, or upload your own CSV. *Make the data messy* injects missing values, a categorical
+  column, outliers, a feature in a different unit and an ID column to demonstrate
+  preprocessing.
+* **Preprocessing** — explicit, manual pipeline (`ml2dac.preprocessing`): per column role
+  (feature / ignore / ground-truth label), missing-value handling and encoding; outlier
+  handling (IQR: keep, clip, remove rows) and scaling (standard, min-max, robust, none).
+  Every step is shown with what it changed; removed rows are reported, never dropped silently.
+  The plan can be downloaded as JSON. ML2DAC runs on exactly this preprocessed data.
 * **AutoML configuration** — auto-predicted vs. manual CVI, optimizer backend, number of
   iterations and warmstarts, algorithm subset / maximum number of clusters (search-space
   pruning), optional cold-start comparison.
@@ -208,6 +218,7 @@ src/ml2dac/
 │                    and external (ARI, AMI, homogeneity, completeness, V, FM) indices
 ├── meta_learning/   meta-features, MKR, learning phase, application phase (ML2DAC)
 ├── optimizers/      Optuna (TPE), random search, SMAC behind one interface
+├── preprocessing/   manual, transparent preprocessing pipeline with step reports
 ├── experiments/     warm- vs. cold-start benchmark
 ├── ui/              Streamlit app, Plotly figures, dataset generators
 └── data/            pre-built default MKR
