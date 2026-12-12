@@ -9,6 +9,8 @@ from ml2dac.clustering_cs.config_space import (
 )
 from ml2dac.clustering_cs.evaluation import (
     FAILURE_SCORE,
+    MAX_NOISE_FRACTION,
+    NOISE_WEIGHTED_CVIS,
     ClusteringEvaluator,
     Evaluation,
 )
@@ -22,4 +24,6 @@ __all__ = [
     "ClusteringEvaluator",
     "Evaluation",
     "FAILURE_SCORE",
+    "MAX_NOISE_FRACTION",
+    "NOISE_WEIGHTED_CVIS",
 ]

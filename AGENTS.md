@@ -17,7 +17,9 @@ goal is a **demo** that adds **manual, transparent preprocessing** to the UI (se
    `main` is protected; CI must be green before merging. If something lands on `main` by
    accident, revert it via a pull request.
 2. **One step, one pull request.** Keep pull requests small and focused on one step of the
-   plan. Do not stack unrelated changes.
+   plan. Do not stack unrelated changes. Every pull request targets `main`; no stacked pull
+   requests (merging a stacked PR lands it on the other feature branch, not on `main`). If a
+   step depends on an open pull request, wait until it is merged.
 3. **Do not merge your own pull requests.** The repository owner reviews and merges.
 4. **Never touch the `paper`, `reproducibility` and `sigmod_23` branches.** They preserve the
    published implementation and the SIGMOD '23 artifact.

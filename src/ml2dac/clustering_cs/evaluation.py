@@ -12,8 +12,14 @@ from ml2dac.cvis import CVIHandler
 
 #: Score assigned to failed or degenerate configurations (all objectives are maximised).
 FAILURE_SCORE = -1e6
-#: Clusterings that label more than this fraction as noise are rejected.
+#: Clusterings that label more than this fraction as noise are rejected, as are clusterings
+#: with more clusters than the search space's ``max_clusters`` (also for DBSCAN, MeanShift and
+#: Affinity Propagation, which have no cluster-count parameter).
 MAX_NOISE_FRACTION = 0.5
+#: Bounded CVIs whose score is weighted by the fraction of non-noise points. Noise points
+#: contribute 0, like singleton clusters in the silhouette and like noise in the original
+#: DBCV definition (Moulavi et al., 2014). Without this, mostly-noise clusterings score well.
+NOISE_WEIGHTED_CVIS = frozenset({"silhouette", "dbcv"})
 
 
 @dataclass
@@ -63,11 +69,13 @@ class ClusteringEvaluator:
             noise_fraction = float(np.mean(labels == -1))
             n_clusters = len(np.unique(labels[labels != -1]))
             score = float("nan")
-            if noise_fraction <= MAX_NOISE_FRACTION:
+            if noise_fraction <= MAX_NOISE_FRACTION and n_clusters <= self.space.max_clusters:
                 try:
                     score = float(self.handler.score(self.cvi, self.X, labels))
                 except Exception:  # noqa: BLE001 - a failing CVI must not abort the search
                     score = float("nan")
+                if self.cvi in NOISE_WEIGHTED_CVIS:
+                    score *= 1.0 - noise_fraction
             valid = bool(np.isfinite(score))
             result = Evaluation(
                 config, float(score) if valid else FAILURE_SCORE, valid, runtime, n_clusters, labels
