@@ -25,6 +25,9 @@ ui = [
     "streamlit>=1.50.0",
     "plotly>=5.20.0",
 ]
+mcp = [
+    "mcp>=2.3.0",
+]
 smac = [
     "smac>=2.2.0",
     "ConfigSpace>=1.0.0",
@@ -37,6 +40,7 @@ dev = [
 
 [project.scripts]
 ml2dac-ui = "ml2dac.ui.cli:main"
+ml2dac-mcp = "ml2dac.mcp.server:main"
 ml2dac-build-mkr = "ml2dac.meta_learning.build_default_mkr:main"
 
 [tool.hatch.build.targets.wheel]

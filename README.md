@@ -28,6 +28,7 @@ meta-learned pruning of the search space; see
 - [Installation](#installation)
 - [Quick start](#quick-start)
 - [Streamlit UI](#streamlit-ui)
+- [Use ML2DAC from an agent (MCP)](#use-ml2dac-from-an-agent-mcp)
 - [Package layout](#package-layout)
 - [Data in this repository](#data-in-this-repository)
 - [Development](#development)
@@ -220,6 +221,53 @@ The server binds to `127.0.0.1` by default (`ml2dac-ui --host … --port …` to
 * **Benchmark** — Silhouette, Davies-Bouldin, Calinski-Harabasz and DBCV of the result,
   ARI/AMI when ground truth exists, plus warm- vs. cold-start summary.
 
+## Use ML2DAC from an agent (MCP)
+
+`ml2dac-mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server (stdio) that
+lets an agent such as Claude Code or IBM Bob profile data, build preprocessing pipelines, run
+ML2DAC, compare stages and inspect meta-learning, and then explain the results.
+
+```bash
+pip install -e ".[mcp]"
+```
+
+| Tool | Purpose |
+|------|---------|
+| `load_dataset` | CSV below the data directory, or a generator (incl. `messy=True`) -> `dataset_id`, profile |
+| `profile_dataset` | column kinds, missing/distinct values, tiny sample, default plan |
+| `preprocess` | explicit plan (column overrides + ordered steps) -> `pipeline_id`, report per step |
+| `explain_meta_learning` | predicted CVI, nearest meta-datasets, out-of-distribution flag per stage |
+| `run_ml2dac` | search on the final stage -> `run_id`, best/top-3 configurations, noise, ARI |
+| `compare_stages` | results after every stage (`apply` the run's configurations or `rerun`) |
+| `get_cluster_summary` | cluster sizes and feature means in original units |
+
+The resource `ml2dac://guide` and the prompt `analyse_dataset` describe the workflow and its
+pitfalls (CVI scores are only comparable within a stage, out-of-distribution data, ...).
+
+**Claude Code**
+
+```bash
+claude mcp add ml2dac --env ML2DAC_MCP_DATA_DIR=/path/to/data -- ml2dac-mcp
+```
+
+**Any MCP client (stdio), e.g. `.mcp.json`**
+
+```json
+{
+  "mcpServers": {
+    "ml2dac": {
+      "command": "ml2dac-mcp",
+      "env": { "ML2DAC_MCP_DATA_DIR": "/path/to/data" }
+    }
+  }
+}
+```
+
+Security: files are only read below `ML2DAC_MCP_DATA_DIR` (default: the working directory),
+only `.csv` (max. 50 MB, 100,000 rows); paths outside it, including symlinks, are rejected. The
+server makes no network calls, keeps data in memory only (at most 20 datasets, pipelines and
+runs each) and returns summaries, never full data.
+
 ## Package layout
 
 ```
@@ -230,6 +278,7 @@ src/ml2dac/
 ├── meta_learning/   meta-features, MKR, learning phase, application phase (ML2DAC)
 ├── optimizers/      Optuna (TPE), random search, SMAC behind one interface
 ├── preprocessing/   manual, transparent preprocessing pipeline with step reports
+├── mcp/             MCP server for agents (ml2dac-mcp) around a stateful service
 ├── experiments/     warm- vs. cold-start benchmark
 ├── ui/              Streamlit app, Plotly figures, dataset generators
 └── data/            pre-built default MKR
