@@ -130,7 +130,7 @@ def benchmark_table(
 
 
 def feature_comparison_figure(
-    before: pd.Series | np.ndarray, after: np.ndarray, name: str, scaling: str
+    before: pd.Series | np.ndarray, after: np.ndarray, name: str, after_label: str = "after"
 ) -> go.Figure:
     """Histograms of one feature before (raw, missing values left out) and after preprocessing."""
     raw = pd.to_numeric(pd.Series(before), errors="coerce")
@@ -140,7 +140,7 @@ def feature_comparison_figure(
         cols=2,
         subplot_titles=(
             f"before (raw{f', {n_missing} missing' if n_missing else ''})",
-            f"after ({scaling} scaling)" if scaling != "none" else "after",
+            html.escape(after_label),
         ),
     )
     fig.add_trace(go.Histogram(x=raw.dropna(), nbinsx=40, name="before"), row=1, col=1)

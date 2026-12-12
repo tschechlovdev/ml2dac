@@ -67,7 +67,9 @@ class ML2DAC:
     optimizer:
         ``"optuna"`` (TPE), ``"random"`` or ``"smac"``.
     normalize:
-        Standardise features before clustering and meta-feature extraction.
+        Standardise features before clustering. ``False`` clusters ``X`` exactly as given
+        (e.g. after explicit preprocessing). Meta-features are always extracted from a
+        standardised copy, because the MKR was built from standardised datasets.
     """
 
     def __init__(
@@ -121,7 +123,8 @@ class ML2DAC:
             raise ValueError("X cannot be scaled safely (values too large); rescale the data")
         mkr = self._get_mkr()
         extractor = MetaFeatureExtractor(**mkr.extractor_params)
-        mf_values = extractor.extract(Xn)
+        # the MKR stores meta-features of standardised datasets, so match that here
+        mf_values = extractor.extract(Xn if self.normalize else normalize(X))
         mf_vector = np.array([mf_values[n] for n in mkr.feature_names], dtype=float)
 
         probabilities: dict[str, float] = {}

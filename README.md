@@ -195,17 +195,23 @@ The server binds to `127.0.0.1` by default (`ml2dac-ui --host … --port …` to
   seed, or upload your own CSV. *Make the data messy* injects missing values, a categorical
   column, outliers, a feature in a different unit and an ID column to demonstrate
   preprocessing.
-* **Preprocessing** — explicit, manual pipeline (`ml2dac.preprocessing`): per column role
-  (feature / ignore / ground-truth label), missing-value handling and encoding; outlier
-  handling (IQR: keep, clip, remove rows) and scaling (standard, min-max, robust, none).
-  Every step is shown with what it changed; removed rows are reported, never dropped silently.
-  The plan can be downloaded as JSON. ML2DAC runs on exactly this preprocessed data.
+* **Preprocessing** — explicit, manual pipeline (`ml2dac.preprocessing`), **empty by
+  default** (no preprocessing). A column plan (feature / ignore / ground-truth label,
+  missing-value handling, encoding) is followed by optional steps in a user-defined order:
+  outlier handling (IQR, z-score, Isolation Forest, LOF; remove or clip) and scaling
+  (standard, min-max, robust), each with its parameters. Every step is shown with what it
+  changed; removed rows are reported, never dropped silently. The plan can be downloaded as
+  JSON. ML2DAC runs on exactly this data (meta-features are extracted from a standardised
+  copy to match the MKR).
 * **AutoML configuration** — auto-predicted vs. manual CVI, optimizer backend, number of
   iterations and warmstarts, algorithm subset / maximum number of clusters (search-space
   pruning), optional cold-start comparison.
 * **Results** — 2D/3D Plotly scatter plots (raw data, ground truth, predicted clusters),
   live progress bar, best configuration, convergence curve, CVI prediction probabilities and
   the full optimization history.
+  *Compare preprocessing stages* shows the top-1..3 clusterings after every stage, either by
+  applying this run's best configurations to every stage or by running ML2DAC again per stage
+  (`ml2dac.experiments.evaluate_stages`), with ARI when ground truth exists.
 * **Benchmark** — Silhouette, Davies-Bouldin, Calinski-Harabasz and DBCV of the result,
   ARI/AMI when ground truth exists, plus warm- vs. cold-start summary.
 

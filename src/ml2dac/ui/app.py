@@ -14,20 +14,25 @@ import streamlit as st
 
 from ml2dac.clustering_cs import ALGORITHM_NAMES
 from ml2dac.cvis import INTERNAL_CVIS
-from ml2dac.experiments import compare_warm_cold
+from ml2dac.experiments import MODES, compare_warm_cold, evaluate_stages
 from ml2dac.meta_learning import ML2DAC, MetaKnowledgeRepository, NoValidClusteringError
 from ml2dac.optimizers import TrialRecord
 from ml2dac.preprocessing import (
     CATEGORICAL_MISSING,
+    DEFAULT_PARAMS,
     ENCODINGS,
     NUMERIC_MISSING,
-    OUTLIER_STRATEGIES,
+    OUTLIER_ACTIONS,
+    OUTLIER_METHODS,
     ROLES,
-    SCALINGS,
+    SCALING_METHODS,
+    STEP_KINDS,
     ColumnPlan,
+    PipelineStep,
     PreprocessingConfig,
     PreprocessingResult,
     Preprocessor,
+    column_kind,
     default_config,
     profile_dataframe,
 )
@@ -158,21 +163,20 @@ def automl_sidebar() -> dict:
 
 
 # -- preprocessing -----------------------------------------------------------------------------
-def _data_key(df: pd.DataFrame, description: str) -> str:
-    """Identifies the current dataset; the preprocessing plan resets when it changes."""
-    digest = pd.util.hash_pandas_object(df, index=True).sum()
-    return f"{description}|{df.shape}|{int(digest) % 10**12}"
+def _schema_key(df: pd.DataFrame) -> str:
+    """Identifies the column structure; the column plan resets only when it changes."""
+    return "|".join(f"{c}:{column_kind(df[c])}" for c in df.columns)
 
 
 def preprocessing_controls(df: pd.DataFrame, data_key: str) -> PreprocessingConfig:
-    """Profile + editable plan per column + global options; returns the chosen config."""
+    """Editable column plan + ordered pipeline steps; returns the chosen config."""
     defaults = default_config(df)
     profile = profile_dataframe(df).set_index("column")
-    st.markdown("**Columns** · every choice below is applied explicitly and can be changed")
+    st.markdown("**Column plan** · applied first")
     st.caption(
-        "Defaults: numeric columns are imputed with the median, categorical columns with the "
-        "most frequent value and one-hot encoded; ID-like columns (> 20 distinct values) "
-        "start as *ignore*."
+        "Default: no preprocessing. Numeric columns are used as they are; categorical columns "
+        "are ignored until you set their role to *feature* (they are then encoded). Missing "
+        "values must be handled explicitly."
     )
     numeric = [c for c, p in defaults.columns.items() if p.kind == "numeric"]
     categorical = [c for c, p in defaults.columns.items() if p.kind == "categorical"]
@@ -230,17 +234,111 @@ def preprocessing_controls(df: pd.DataFrame, data_key: str) -> PreprocessingConf
         for row in edited.itertuples(index=False):
             columns[row.column] = ColumnPlan("categorical", row.role, row[4], row.encoding)
 
-    left, right = st.columns(2)
-    outliers = left.selectbox(
-        "Outliers in numeric features (IQR rule)", OUTLIER_STRATEGIES, key="outliers",
-        help="Values outside [Q1 - 1.5 IQR, Q3 + 1.5 IQR]: keep, clip to the bounds or "
-        "remove the rows.",
-    )  # fmt: skip
-    scaling = right.selectbox(
-        "Scaling of all features", SCALINGS, key="scaling",
-        help="Applied last. 'standard' matches what ML2DAC did internally before.",
-    )  # fmt: skip
-    return PreprocessingConfig(columns=columns, scaling=scaling, outliers=outliers)
+    steps = pipeline_builder()
+    return PreprocessingConfig(columns=columns, steps=steps)
+
+
+STEP_TITLES = {"outliers": "Outlier handling", "scaling": "Scaling"}
+PARAM_INPUTS: dict[str, dict] = {
+    "factor": {"label": "IQR factor", "min_value": 0.1, "max_value": 10.0, "step": 0.1},
+    "threshold": {"label": "z threshold", "min_value": 0.5, "max_value": 10.0, "step": 0.1},
+    "contamination": {
+        "label": "Contamination (expected outlier share)",
+        "min_value": 0.01,
+        "max_value": 0.5,
+        "step": 0.01,
+    },
+    "n_neighbors": {"label": "Neighbours", "min_value": 2, "max_value": 200, "step": 1},
+    "low": {"label": "Range min", "step": 0.5},
+    "high": {"label": "Range max", "step": 0.5},
+    "q_low": {"label": "Lower quantile (%)", "min_value": 0.0, "max_value": 100.0, "step": 5.0},
+    "q_high": {"label": "Upper quantile (%)", "min_value": 0.0, "max_value": 100.0, "step": 5.0},
+}
+METHOD_HELP = {
+    "iqr": "Univariate: per numeric input column, values outside [Q1 - f*IQR, Q3 + f*IQR].",
+    "z-score": "Univariate: per numeric input column, values more than t standard deviations "
+    "from the mean.",
+    "isolation forest": "Multivariate: uses all features together, so the result depends on "
+    "the scaling before it.",
+    "lof": "Multivariate (Local Outlier Factor): distance-based on all features, so the result "
+    "depends on the scaling before it.",
+    "standard": "Zero mean, unit variance per feature.",
+    "min-max": "Linear mapping of every feature to [min, max].",
+    "robust": "Subtract the median, divide by the inter-quantile range (robust to outliers).",
+}
+
+
+def _add_step(state_key: str, kind_key: str) -> None:
+    steps = st.session_state[state_key]
+    next_id = max((s["id"] for s in steps), default=-1) + 1
+    steps.append({"id": next_id, "kind": st.session_state[kind_key]})
+
+
+def _move_step(state_key: str, index: int, delta: int) -> None:
+    steps = st.session_state[state_key]
+    steps[index], steps[index + delta] = steps[index + delta], steps[index]
+
+
+def _remove_step(state_key: str, index: int) -> None:
+    st.session_state[state_key].pop(index)
+
+
+def pipeline_builder() -> list[PipelineStep]:
+    """Optional steps after the column plan, in a user-defined order, each with parameters.
+
+    The steps do not depend on the columns, so they are kept when the dataset changes.
+    """
+    state_key = "pipeline_steps"
+    steps = st.session_state.setdefault(state_key, [])
+    st.markdown("**Pipeline steps** · optional, applied in this order after the column plan")
+    if not steps:
+        st.caption("No steps: no outlier handling and no scaling.")
+    result: list[PipelineStep] = []
+    for i, step in enumerate(steps):
+        kind, wkey = step["kind"], f"{state_key}|{step['id']}"
+        box = st.container(border=True)
+        head = box.columns([8, 1, 1, 1], vertical_alignment="center")
+        head[0].markdown(f"**{i + 1} · {STEP_TITLES[kind]}**")
+        head[1].button(
+            "↑", key=f"up|{wkey}", help="Move up", disabled=i == 0,
+            on_click=_move_step, args=(state_key, i, -1),
+        )  # fmt: skip
+        head[2].button(
+            "↓", key=f"down|{wkey}", help="Move down", disabled=i == len(steps) - 1,
+            on_click=_move_step, args=(state_key, i, 1),
+        )  # fmt: skip
+        head[3].button(
+            "✕", key=f"remove|{wkey}", help="Remove step", on_click=_remove_step,
+            args=(state_key, i),
+        )  # fmt: skip
+        methods = OUTLIER_METHODS if kind == "outliers" else SCALING_METHODS
+        cols = box.columns(3)
+        method = cols[0].selectbox("Method", methods, key=f"method|{wkey}")
+        params: dict[str, object] = {}
+        slots = iter(cols[1:])  # every method has at most two parameters
+        for name, default in DEFAULT_PARAMS[method].items():
+            col, key = next(slots), f"{name}|{method}|{wkey}"
+            if name == "action":
+                params[name] = col.selectbox("Action", OUTLIER_ACTIONS, key=key)
+            elif isinstance(default, int):
+                params[name] = int(col.number_input(value=default, key=key, **PARAM_INPUTS[name]))
+            else:
+                params[name] = float(
+                    col.number_input(value=float(default), key=key, **PARAM_INPUTS[name])
+                )
+        box.caption(METHOD_HELP[method])
+        result.append(PipelineStep(kind, method, params))
+
+    available = [k for k in STEP_KINDS if k not in {s["kind"] for s in steps}]
+    if available:
+        kind_key = f"add_kind|{state_key}"
+        left, right = st.columns([3, 1], vertical_alignment="bottom")
+        left.selectbox("Add a step", available, format_func=STEP_TITLES.get, key=kind_key)
+        right.button(
+            "Add step", key=f"add|{state_key}", on_click=_add_step, args=(state_key, kind_key),
+            width="stretch",
+        )  # fmt: skip
+    return result
 
 
 def render_pipeline(result: PreprocessingResult, n_rows: int, n_columns: int) -> None:
@@ -277,13 +375,13 @@ def render_pipeline(result: PreprocessingResult, n_rows: int, n_columns: int) ->
 def render_preprocessing_tab(data: dict) -> tuple[PreprocessingResult | None, dict | None]:
     """Render the preprocessing step; returns the result and the config as a dict."""
     df = data["df"]
-    key = _data_key(df, data["description"])
+    key = _schema_key(df)
     st.subheader("Preprocessing")
     with st.expander("Data profile", expanded=False):
         st.dataframe(profile_dataframe(df), hide_index=True, width="stretch")
     try:
         config = preprocessing_controls(df, key)
-        result = Preprocessor(config).fit_transform(df)
+        result = Preprocessor(config, seed=0).fit_transform(df)
     except ValueError as exc:
         st.error(str(exc))
         return None, None
@@ -297,7 +395,12 @@ def render_preprocessing_tab(data: dict) -> tuple[PreprocessingResult | None, di
         feature = left.selectbox("Feature", numeric_features, key=f"compare_feature|{key}")
         after = result.X[:, result.feature_names.index(feature)]
         left.plotly_chart(
-            feature_comparison_figure(df[feature], after, feature, config.scaling),
+            feature_comparison_figure(
+                df[feature],
+                after,
+                feature,
+                f"after {len(config.steps)} step(s)" if config.steps else "after column plan",
+            ),  # fmt: skip
             width="stretch",
         )
     y = _labels_for(data, result)
@@ -379,15 +482,110 @@ def render_data_tab(data: dict, dims: int) -> None:
 
 def _plan_summary(preprocessing: dict) -> str:
     features = [c for c, p in preprocessing["columns"].items() if p["role"] == "feature"]
-    return (
-        f"{len(features)} input feature(s) · outliers: {preprocessing['outliers']} · "
-        f"scaling: {preprocessing['scaling']}"
+    steps = [PipelineStep(**step).label for step in preprocessing["steps"]]
+    return f"{len(features)} input feature(s) · steps: {' → '.join(steps) or 'none'}"
+
+
+def _stage_labels(data: dict, prep: PreprocessingResult) -> list[np.ndarray | None]:
+    if data["y"] is not None:
+        return [np.asarray(data["y"])[stage.kept_rows] for stage in prep.stages]
+    if prep.labels_all is not None:
+        return [prep.labels_all[stage.kept_rows] for stage in prep.stages]
+    return [None] * len(prep.stages)
+
+
+MODE_LABELS = {
+    "apply": "Apply the best configurations of this run to every stage",
+    "rerun": "Run ML2DAC again on every stage",
+}
+
+
+def render_stage_comparison(
+    run: dict, prep: PreprocessingResult | None, data: dict, settings: dict, dims: int
+) -> None:
+    """Top-k clusterings after every preprocessing stage, side by side."""
+    st.divider()
+    st.subheader("Compare preprocessing stages")
+    if prep is None or len(prep.stages) < 2:
+        st.info("Add pipeline steps in the **Preprocessing** tab to compare the stages.")
+        return
+    left, right = st.columns([3, 1])
+    mode = left.radio("Mode", MODES, format_func=MODE_LABELS.get, key="stage_mode")
+    k = right.slider("Configurations per stage", 1, 3, 1, key="stage_k")
+    if mode == "apply":
+        st.caption(
+            "Fast, but hyperparameters such as DBSCAN's eps depend on the scale of the data: a "
+            "configuration found on the final stage can be meaningless on an earlier one."
+        )
+    else:
+        st.caption(
+            "Meta-learning, CVI prediction and search run once per stage with the sidebar "
+            f"settings ({len(prep.stages)} runs)."
+        )
+    if st.button("Compare stages", key="stage_button"):
+        progress = st.progress(0.0, text="Evaluating stages ...")
+        try:
+            outcomes = evaluate_stages(
+                prep.stages, mode, run["result"], k=k, y_per_stage=_stage_labels(data, prep),
+                mkr=load_mkr(), max_clusters=settings["max_clusters"],
+                algorithms=settings["algorithms"], optimizer=settings["optimizer"],
+                seed=settings["seed"], n_trials=settings["n_trials"],
+                n_warmstarts=settings["n_warmstarts"], cvi=settings["cvi"],
+                progress=lambda done, total: progress.progress(done / total),
+            )  # fmt: skip
+        except (ValueError, NoValidClusteringError) as exc:
+            progress.empty()
+            st.error(str(exc))
+            return
+        progress.empty()
+        st.session_state["stage_comparison"] = {
+            "plan": run["preprocessing"],
+            "mode": mode,
+            "outcomes": outcomes,
+        }
+    comparison = st.session_state.get("stage_comparison")
+    if comparison is None or comparison["plan"] != run["preprocessing"]:
+        return
+    outcomes = comparison["outcomes"]
+    st.caption(
+        f"Mode: {MODE_LABELS[comparison['mode']]}. CVI scores are only comparable "
+        "within a stage (different feature spaces); ARI against ground truth is comparable "
+        "across stages."
     )
+    table = pd.DataFrame(
+        {
+            "stage": [o.stage for o in outcomes],
+            "rank": [o.rank for o in outcomes],
+            "algorithm": [o.config["algorithm"] for o in outcomes],
+            "CVI": [o.cvi for o in outcomes],
+            "score": [round(o.score, 4) if o.valid else None for o in outcomes],
+            "clusters": [o.n_clusters for o in outcomes],
+            "ARI": [None if o.ari is None else round(o.ari, 3) for o in outcomes],
+        }
+    )
+    st.dataframe(table, hide_index=True, width="stretch")
+    for index, stage in enumerate(dict.fromkeys(o.stage for o in outcomes)):
+        group = [o for o in outcomes if o.stage == stage]
+        st.markdown(f"**{md_escape(stage)}**")
+        for col, o in zip(st.columns(len(group)), group, strict=True):
+            fig = scatter_figure(o.X, o.labels, f"#{o.rank} {o.config['algorithm']}", dims)
+            fig.update_layout(height=300, showlegend=False)
+            col.plotly_chart(fig, width="stretch", key=f"stage_chart|{index}|{o.rank}")
+            ari = "" if o.ari is None else f" · ARI {o.ari:.3f}"
+            col.caption(f"{o.cvi} {o.score:.4f} · {o.n_clusters} clusters{ari}")
 
 
-def render_results_tab(run: dict, dims: int, current_plan: dict | None) -> None:
+def render_results_tab(
+    run: dict,
+    dims: int,
+    current_plan: dict | None,
+    prep: PreprocessingResult | None,
+    data: dict,
+    settings: dict,
+) -> None:
     result, X = run["result"], run["X"]
-    if current_plan is not None and current_plan != run["preprocessing"]:
+    stale = current_plan is not None and current_plan != run["preprocessing"]
+    if stale:
         st.info("The preprocessing plan changed since this run. Press **Run ML2DAC** again.")
     c1, c2, c3 = st.columns(3)
     c1.metric("Best algorithm", result.best_config["algorithm"])
@@ -412,6 +610,8 @@ def render_results_tab(run: dict, dims: int, current_plan: dict | None) -> None:
         history = result.history.copy()
         history["params"] = history["params"].astype(str)
         st.dataframe(history, width="stretch")
+    if not stale:
+        render_stage_comparison(run, prep, data, settings, dims)
 
 
 def render_benchmark_tab(run: dict) -> None:
@@ -493,7 +693,7 @@ def main() -> None:
                 "press **Run ML2DAC**."
             )
         else:
-            render_results_tab(run, dims, plan)
+            render_results_tab(run, dims, plan, prep, data, settings)
     with benchmark_tab:
         if run is None:
             st.info("No results yet.")
