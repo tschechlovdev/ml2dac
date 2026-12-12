@@ -162,3 +162,14 @@ def test_density_based_search_beats_ground_truth_under_its_own_objective(default
     ]
     assert sum(r.best_score >= reference for r in results) >= 6
     assert np.median([np.mean(r.labels == -1) for r in results]) < 0.1
+
+
+def test_meta_features_do_not_depend_on_the_scale_of_unnormalized_input(default_mkr) -> None:
+    """With normalize=False the clustering uses X as given, meta-learning still matches the MKR."""
+    X, _ = make_blobs(150, centers=3, random_state=0)
+    scaled = X * np.array([1.0, 1000.0])
+    a = ML2DAC(default_mkr, seed=0, normalize=False).fit(X, n_trials=3)
+    b = ML2DAC(default_mkr, seed=0, normalize=False).fit(scaled, n_trials=3)
+    assert a.meta_features == pytest.approx(b.meta_features)
+    assert a.cvi == b.cvi and a.warmstarts == b.warmstarts
+    np.testing.assert_allclose(b.X_normalized, scaled)  # clustering input unchanged

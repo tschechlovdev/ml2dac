@@ -132,43 +132,97 @@ def test_main_invokes_streamlit(monkeypatch) -> None:
     assert "--server.headless" in cmd
 
 
-def test_preprocessing_tab_shows_plan_and_pipeline(at: AppTest) -> None:
-    prep = at.tabs[1]
-    assert not at.exception
-    assert len(prep.dataframe) >= 1  # editable plan (st.data_editor)
-    assert any(str(k).startswith("plan_numeric|") for k in at.session_state.keys())
-    assert at.selectbox(key="scaling").value == "standard"
-    assert at.selectbox(key="outliers").value == "keep"
-    assert any("Pipeline" in m.value for m in prep.markdown)
-    assert {m.label for m in prep.metric} == {"Rows", "Input columns", "Features for clustering"}
+def _widget(elements, prefix: str):
+    """The widget whose key starts with ``prefix`` (keys include the current dataset)."""
+    return next(e for e in elements if str(e.key or "").startswith(prefix))
 
 
-def test_messy_data_runs_end_to_end_with_explicit_preprocessing(at: AppTest) -> None:
-    at.sidebar.checkbox(key="messy").check().run()
-    assert not at.exception
-    assert any("Injected data-quality problems" in i.value for i in at.tabs[0].info)
-    at.selectbox(key="outliers").select("remove rows").run()
-    assert any("rows removed" in w.value for w in at.tabs[1].warning)
-    at.selectbox(key="scaling").select("min-max")
-    at.sidebar.slider(key="n_trials").set_value(6)
-    at.sidebar.slider(key="n_samples").set_value(150)
-    at.sidebar.button(key="run_button").click().run()
-    assert not at.exception, [e.value for e in at.exception]
-    assert not at.error
-    run = at.session_state["ml2dac_run"]
-    X = run["X"]
-    assert np.all(np.isfinite(X)) and X.min() == pytest.approx(0) and X.max() == pytest.approx(1)
-    assert len(run["y"]) == len(X) < 150  # outlier rows removed, labels aligned
-    assert X.shape[1] == 2 + 3  # x1, x2 + one-hot segment (record_id ignored)
-    assert run["preprocessing"]["scaling"] == "min-max"
-    assert run["result"].X_normalized is not None
-    np.testing.assert_allclose(run["result"].X_normalized, X)  # no second scaling in ML2DAC
+def _steps(at: AppTest) -> list[dict]:
+    return at.session_state["pipeline_steps"]
 
 
-def test_changed_plan_marks_results_as_stale(at: AppTest) -> None:
+def _add_step(at: AppTest, kind: str) -> None:
+    _widget(at.selectbox, "add_kind|").select(kind).run()
+    _widget(at.button, "add|").click().run()
+
+
+def _small_run(at: AppTest) -> None:
     at.sidebar.slider(key="n_trials").set_value(5)
     at.sidebar.slider(key="n_samples").set_value(100)
     at.sidebar.button(key="run_button").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+
+
+def test_default_is_no_preprocessing(at: AppTest) -> None:
+    prep = at.tabs[1]
+    assert not at.exception and not prep.error
+    assert any("No steps" in c.value for c in prep.caption)
+    assert len(prep.dataframe) >= 1  # editable column plan (st.data_editor)
+    _small_run(at)
+    run = at.session_state["ml2dac_run"]
+    from ml2dac.ui.data_generator import generate_dataset
+
+    X, _ = generate_dataset("blobs", 100, 2, 3, 1.0, 0)
+    np.testing.assert_allclose(run["X"], X)  # raw data, no scaling anywhere
+    np.testing.assert_allclose(run["result"].X_normalized, X)
+    assert run["preprocessing"]["steps"] == []
+
+
+def test_messy_data_requires_explicit_missing_value_handling(at: AppTest) -> None:
+    at.sidebar.checkbox(key="messy").check().run()
+    assert not at.exception
+    assert any("Injected data-quality problems" in i.value for i in at.tabs[0].info)
+    assert any("Missing values in feature column(s) x1" in e.value for e in at.tabs[1].error)
+    at.sidebar.button(key="run_button").click().run()
+    assert any("Fix the preprocessing plan" in e.value for e in at.sidebar.error)
+    assert "ml2dac_run" not in at.session_state
+
+
+def test_steps_can_be_added_configured_reordered_and_removed(at: AppTest) -> None:
+    _add_step(at, "scaling")
+    _add_step(at, "outliers")
+    assert [s["kind"] for s in _steps(at)] == ["scaling", "outliers"]
+    assert not any(str(b.key).startswith("add|") for b in at.button)  # both kinds used
+    _widget(at.selectbox, "method|").select("min-max").run()  # first step: scaling
+    _widget(at.number_input, "low|min-max|").set_value(-1.0).run()
+    up = [b for b in at.button if str(b.key).startswith("up|")][1]
+    up.click().run()
+    assert [s["kind"] for s in _steps(at)] == ["outliers", "scaling"]
+    _small_run(at)
+    run = at.session_state["ml2dac_run"]
+    assert [s["kind"] for s in run["preprocessing"]["steps"]] == ["outliers", "scaling"]
+    assert run["preprocessing"]["steps"][1]["params"] == {"low": -1.0, "high": 1.0}
+    assert run["X"].min() == pytest.approx(-1.0) and run["X"].max() == pytest.approx(1.0)
+    _widget(at.button, "remove|").click().run()
+    assert [s["kind"] for s in _steps(at)] == ["scaling"]
+
+
+def test_changed_plan_marks_results_as_stale(at: AppTest) -> None:
+    _small_run(at)
     assert not any("plan changed" in i.value for i in at.tabs[2].info)
-    at.selectbox(key="scaling").select("robust").run()
+    _add_step(at, "scaling")
     assert any("plan changed" in i.value for i in at.tabs[2].info)
+
+
+@pytest.mark.parametrize(("mode", "k"), [("apply", 2), ("rerun", 1)])
+def test_stage_comparison(at: AppTest, mode: str, k: int) -> None:
+    _add_step(at, "scaling")
+    _add_step(at, "outliers")
+    # clean blobs have no IQR outliers; Isolation Forest always removes its contamination share
+    [w for w in at.selectbox if str(w.key).startswith("method|")][1].select("isolation forest")
+    _small_run(at)
+    at.radio(key="stage_mode").set_value(mode)
+    at.slider(key="stage_k").set_value(k)
+    at.button(key="stage_button").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    outcomes = at.session_state["stage_comparison"]["outcomes"]
+    assert len(outcomes) == 3 * k  # Columns, Scaling, Outliers
+    assert [o.stage.split(" · ")[0] for o in outcomes[::k]] == ["Columns", "Scaling", "Outliers"]
+    assert "Isolation forest" in outcomes[-1].stage
+    assert all(o.ari is not None for o in outcomes)  # generator ground truth per stage
+    assert len(outcomes[-1].labels) < len(outcomes[0].labels)  # outlier rows removed
+
+
+def test_stage_comparison_needs_pipeline_steps(at: AppTest) -> None:
+    _small_run(at)
+    assert any("Add pipeline steps" in i.value for i in at.tabs[2].info)

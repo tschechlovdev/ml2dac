@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
 
 from ml2dac.preprocessing import (
+    DEFAULT_PARAMS,
     ColumnPlan,
+    PipelineStep,
     PreprocessingConfig,
     Preprocessor,
     column_kind,
@@ -23,10 +27,20 @@ def messy() -> tuple[pd.DataFrame, np.ndarray]:
     return make_messy(X, y, seed=1), y
 
 
-def _steps(result) -> dict[str, object]:
-    return {s.step.split(" (")[0]: s for s in result.steps}
+def usable(df: pd.DataFrame, *steps: PipelineStep) -> PreprocessingConfig:
+    """Minimal plan for the messy data: impute x1, use segment, then the given steps."""
+    columns = default_config(df).columns
+    columns["x1"].missing = "median"
+    columns["segment"].role = "feature"
+    columns["segment"].missing = "most frequent"
+    return PreprocessingConfig(columns=columns, steps=list(steps))
 
 
+def _reports(result) -> dict[str, object]:
+    return {s.step.split(" · ")[0]: s for s in result.steps}
+
+
+# -- profile and defaults ------------------------------------------------------------------------
 def test_profile_lists_every_column(messy) -> None:
     df, _ = messy
     profile = profile_dataframe(df).set_index("column")
@@ -43,80 +57,49 @@ def test_column_kind_treats_booleans_as_categorical() -> None:
     assert column_kind(pd.Series(["a", "b"])) == "categorical"
 
 
-def test_default_plan_is_explicit_and_ignores_id_columns(messy) -> None:
-    df, _ = messy
+def test_default_is_no_preprocessing() -> None:
+    X, _ = generate_dataset("blobs", 100, 3, 3, 1.0, seed=0)
+    df = pd.DataFrame(X * 50, columns=["a", "b", "c"]).assign(tag=["u", "v"] * 50)
     cfg = default_config(df)
-    assert cfg.columns["record_id"].role == "ignore"  # too many distinct values
-    assert cfg.columns["segment"].role == "feature"
-    assert cfg.columns["x1"].missing == "median"
-    assert cfg.scaling == "standard" and cfg.outliers == "keep"
-    assert cfg.feature_columns == ["x1", "x2", "segment"]
+    assert cfg.steps == []
+    assert cfg.feature_columns == ["a", "b", "c"]  # numeric columns as they are
+    assert cfg.columns["tag"].role == "ignore"  # categorical columns need an encoding first
+    assert all(p.missing == "none" for p in cfg.columns.values())
+    result = Preprocessor(cfg).fit_transform(df)
+    np.testing.assert_array_equal(result.X, X * 50)  # unchanged values
+    assert [s.name for s in result.stages] == ["Columns"]
+    assert result.rows_removed == 0
 
 
-def test_default_pipeline_imputes_encodes_and_scales(messy) -> None:
+def test_missing_values_must_be_handled_explicitly(messy) -> None:
     df, _ = messy
-    result = Preprocessor(default_config(df)).fit_transform(df)
+    with pytest.raises(ValueError, match=r"x1 \(\d+\).*choose how to handle"):
+        Preprocessor(default_config(df)).fit_transform(df)
+
+
+# -- column plan -----------------------------------------------------------------------------
+def test_column_plan_imputes_and_encodes(messy) -> None:
+    df, _ = messy
+    result = Preprocessor(usable(df)).fit_transform(df)
     assert result.X.shape == (len(df), 2 + df["segment"].nunique())
     assert np.all(np.isfinite(result.X))
-    assert result.rows_removed == 0 and result.kept_rows.all()
     assert result.feature_names[:2] == ["x1", "x2"]
     assert all(name.startswith("segment_") for name in result.feature_names[2:])
-    np.testing.assert_allclose(result.X.mean(axis=0), 0, atol=1e-9)
-    steps = _steps(result)
-    assert "record_id" in steps["Select columns"].detail
-    assert "x1:" in steps["Missing values"].detail and "segment:" in steps["Missing values"].detail
-    assert steps["Encode categories"].columns_after == result.X.shape[1]
+    reports = _reports(result)
+    assert "record_id" in reports["Select columns"].detail
+    assert "x1:" in reports["Missing values"].detail
+    assert reports["Encode categories"].columns_after == result.X.shape[1]
+    np.testing.assert_allclose(result.X[:, 1], df["x2"])  # no scaling without a step
 
 
-def test_every_removed_row_is_reported(messy) -> None:
-    df, y = messy
-    cfg = default_config(df)
-    cfg.columns["x1"].missing = "drop rows"
-    cfg.outliers = "remove rows"
-    result = Preprocessor(cfg).fit_transform(df)
-    steps = _steps(result)
-    removed_by_steps = sum(s.rows_removed for s in result.steps)
-    assert result.rows_removed == removed_by_steps > 0
-    assert steps["Missing values"].rows_removed == int(df["x1"].isna().sum())
-    assert steps["Outliers"].rows_removed > 0
-    assert len(result.X) == int(result.kept_rows.sum())
-    # labels can be aligned with the kept rows
-    assert len(y[result.kept_rows]) == len(result.X)
-
-
-def test_clipping_keeps_rows_and_bounds_values(messy) -> None:
-    df, _ = messy
-    cfg = default_config(df)
-    cfg.outliers = "clip"
-    cfg.scaling = "none"
-    result = Preprocessor(cfg).fit_transform(df)
-    assert result.rows_removed == 0
-    assert "clipped" in _steps(result)["Outliers"].detail
-    assert result.X[:, 0].max() < np.nanmax(df["x1"])
-
-
-def test_scaling_options(messy) -> None:
-    df, _ = messy
-    cfg = default_config(df)
-    cfg.scaling = "none"
-    raw = Preprocessor(cfg).fit_transform(df).X
-    assert raw[:, 1].std() > 100  # x2 is in a different unit
-    cfg.scaling = "min-max"
-    scaled = Preprocessor(cfg).fit_transform(df).X
-    assert scaled.min() == pytest.approx(0) and scaled.max() == pytest.approx(1)
-    cfg.scaling = "robust"
-    robust = Preprocessor(cfg).fit_transform(df).X
-    assert np.median(robust[:, 1]) == pytest.approx(0, abs=1e-9)
-
-
-def test_ordinal_encoding_and_mean_imputation() -> None:
+def test_ordinal_encoding_mean_imputation_and_label_column() -> None:
     df = pd.DataFrame(
         {"a": [1.0, np.nan, 3.0] * 5, "c": ["lo", "hi", "mid"] * 5, "y": [0, 1, 2] * 5}
     )
     cfg = default_config(df, label_column="y")
     cfg.columns["a"].missing = "mean"
+    cfg.columns["c"].role = "feature"
     cfg.columns["c"].encoding = "ordinal"
-    cfg.scaling = "none"
     result = Preprocessor(cfg).fit_transform(df)
     assert result.feature_names == ["a", "c"]
     assert set(result.X[:, 0]) == {1.0, 2.0, 3.0}  # NaN -> mean 2.0
@@ -124,23 +107,118 @@ def test_ordinal_encoding_and_mean_imputation() -> None:
     np.testing.assert_array_equal(result.y, [0, 1, 2] * 5)
 
 
-def test_label_column_is_excluded_and_unlabelled_rows_are_reported() -> None:
+def test_unlabelled_rows_are_dropped_and_reported() -> None:
     df = pd.DataFrame({"a": np.arange(20.0), "label": ["x", "y"] * 9 + [None, None]})
     cfg = default_config(df, label_column="label")
-    assert cfg.label_column == "label" and cfg.feature_columns == ["a"]
     result = Preprocessor(cfg).fit_transform(df)
     assert result.X.shape == (18, 1) and len(result.y) == 18
-    assert "label (label): drop 2" in _steps(result)["Missing values"].detail
+    assert "label (label): drop 2" in _reports(result)["Missing values"].detail
 
 
-def test_config_round_trips_through_json(messy) -> None:
-    import json
-
+# -- pipeline steps --------------------------------------------------------------------------
+def test_steps_run_in_the_given_order_and_every_stage_is_kept(messy) -> None:
     df, _ = messy
-    cfg = default_config(df)
-    cfg.scaling = "robust"
-    restored = PreprocessingConfig.from_dict(json.loads(cfg.to_json()))
-    assert restored == cfg
+    scale, outliers = PipelineStep("scaling", "standard"), PipelineStep("outliers", "iqr")
+    result = Preprocessor(usable(df, scale, outliers)).fit_transform(df)
+    assert [s.name.split(" · ")[0] for s in result.stages] == ["Columns", "Scaling", "Outliers"]
+    columns, scaled, cleaned = result.stages
+    np.testing.assert_allclose(scaled.X.mean(axis=0), 0, atol=1e-9)
+    assert len(cleaned.X) < len(scaled.X) == len(columns.X)
+    assert cleaned.kept_rows.sum() == len(cleaned.X)
+    reversed_ = Preprocessor(usable(df, outliers, scale)).fit_transform(df)
+    np.testing.assert_allclose(reversed_.X.mean(axis=0), 0, atol=1e-9)  # scaled after removal
+    assert not np.allclose(reversed_.X.mean(axis=0), cleaned.X.mean(axis=0))
+
+
+@pytest.mark.parametrize(
+    ("method", "params"),
+    [
+        ("iqr", {"factor": 1.5}),
+        ("z-score", {"threshold": 2.5}),
+        ("isolation forest", {"contamination": 0.05}),
+        ("lof", {"n_neighbors": 15, "contamination": 0.05}),
+    ],
+)
+def test_outlier_methods_remove_and_report_rows(messy, method, params) -> None:
+    df, y = messy
+    cfg = usable(df, PipelineStep("scaling", "standard"), PipelineStep("outliers", method, params))
+    result = Preprocessor(cfg, seed=0).fit_transform(df)
+    report = result.steps[-1]
+    assert report.rows_removed == result.rows_removed > 0
+    assert report.detail == f"{report.rows_removed} outlier row(s) removed"
+    assert len(y[result.kept_rows]) == len(result.X)
+
+
+def test_outlier_parameters_change_the_result() -> None:
+    df = pd.DataFrame({"a": np.random.default_rng(0).normal(size=300)})
+    removed = [
+        Preprocessor(
+            PreprocessingConfig(
+                columns=default_config(df).columns,
+                steps=[PipelineStep("outliers", "iqr", {"factor": factor})],
+            )
+        )
+        .fit_transform(df)
+        .rows_removed
+        for factor in (3.0, 1.5, 0.5)
+    ]
+    assert removed[0] < removed[1] < removed[2]
+
+
+def test_clipping_keeps_rows_and_leaves_encoded_columns_alone(messy) -> None:
+    df, _ = messy
+    step = PipelineStep("outliers", "z-score", {"threshold": 2.0, "action": "clip"})
+    before = Preprocessor(usable(df)).fit_transform(df).X
+    result = Preprocessor(usable(df, step)).fit_transform(df)
+    assert result.rows_removed == 0 and "clipped" in result.steps[-1].detail
+    assert result.X[:, 0].max() < before[:, 0].max()
+    np.testing.assert_array_equal(result.X[:, 2:], before[:, 2:])  # one-hot columns unchanged
+
+
+@pytest.mark.parametrize(
+    ("method", "params", "check"),
+    [
+        ("standard", {}, lambda X: np.allclose(X.std(axis=0), 1)),
+        ("min-max", {"low": -1.0, "high": 2.0}, lambda X: np.allclose(X.min(0), -1)),
+        ("robust", {"q_low": 10.0, "q_high": 90.0}, lambda X: np.allclose(np.median(X, 0), 0)),
+    ],
+)
+def test_scaling_methods_and_parameters(messy, method, params, check) -> None:
+    df, _ = messy
+    X = Preprocessor(usable(df, PipelineStep("scaling", method, params))).fit_transform(df).X
+    assert check(X)
+
+
+def test_step_defaults_are_explicit_and_labelled() -> None:
+    step = PipelineStep("outliers", "iqr")
+    assert step.params == DEFAULT_PARAMS["iqr"]
+    assert step.label == "IQR (factor 1.5, remove rows)"
+    assert PipelineStep("scaling", "standard").label == "Standard"
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"kind": "cleaning", "method": "iqr"},
+        {"kind": "scaling", "method": "iqr"},
+        {"kind": "outliers", "method": "iqr", "params": {"factor": -1}},
+        {"kind": "outliers", "method": "iqr", "params": {"window": 3}},
+        {"kind": "outliers", "method": "iqr", "params": {"action": "flag"}},
+        {"kind": "outliers", "method": "lof", "params": {"contamination": 0.9}},
+        {"kind": "outliers", "method": "lof", "params": {"n_neighbors": 1}},
+        {"kind": "scaling", "method": "min-max", "params": {"low": 1.0, "high": 0.0}},
+        {"kind": "scaling", "method": "robust", "params": {"q_low": 80.0, "q_high": 20.0}},
+    ],
+)
+def test_invalid_steps_are_rejected(kwargs) -> None:
+    with pytest.raises(ValueError):
+        PipelineStep(**kwargs)
+
+
+def test_each_step_kind_at_most_once(messy) -> None:
+    df, _ = messy
+    with pytest.raises(ValueError, match="At most one outliers step"):
+        usable(df, PipelineStep("outliers", "iqr"), PipelineStep("outliers", "lof"))
 
 
 @pytest.mark.parametrize(
@@ -150,7 +228,7 @@ def test_config_round_trips_through_json(messy) -> None:
         {"kind": "numeric", "missing": "most frequent"},
         {"kind": "categorical", "missing": "median"},
         {"kind": "text"},
-        {"kind": "categorical", "missing": "most frequent", "encoding": "hash"},
+        {"kind": "categorical", "encoding": "hash"},
     ],
 )
 def test_invalid_column_plans_are_rejected(kwargs) -> None:
@@ -160,8 +238,6 @@ def test_invalid_column_plans_are_rejected(kwargs) -> None:
 
 def test_invalid_configs_and_inputs_are_rejected(messy) -> None:
     df, _ = messy
-    with pytest.raises(ValueError, match="scaling"):
-        PreprocessingConfig(columns={}, scaling="log")
     with pytest.raises(ValueError, match="one column"):
         PreprocessingConfig(
             columns={
@@ -169,19 +245,31 @@ def test_invalid_configs_and_inputs_are_rejected(messy) -> None:
                 "b": ColumnPlan("numeric", role="label"),
             }
         )
-    cfg = default_config(df)
+    cfg = usable(df)
     for plan in cfg.columns.values():
         plan.role = "ignore"
     with pytest.raises(ValueError, match="at least one feature"):
         Preprocessor(cfg).fit_transform(df)
     with pytest.raises(ValueError, match="not in the data"):
-        Preprocessor(default_config(df)).fit_transform(df.drop(columns="x2"))
-    cfg = default_config(df)
+        Preprocessor(usable(df)).fit_transform(df.drop(columns="x2"))
+    cfg = usable(df)
     cfg.columns["x1"].missing = "drop rows"
-    with pytest.raises(ValueError, match="left after preprocessing"):
+    with pytest.raises(ValueError, match="left after"):
         Preprocessor(cfg).fit_transform(df.assign(x1=np.nan))
 
 
+def test_config_round_trips_through_json(messy) -> None:
+    df, _ = messy
+    cfg = usable(
+        df,
+        PipelineStep("outliers", "lof", {"n_neighbors": 10}),
+        PipelineStep("scaling", "robust"),
+    )
+    restored = PreprocessingConfig.from_dict(json.loads(cfg.to_json()))
+    assert restored == cfg
+
+
+# -- demo data -------------------------------------------------------------------------------
 def test_messy_generator_is_deterministic_and_documented() -> None:
     X, y = generate_dataset("blobs", 100, 3, 3, 1.0, seed=0)
     a, b = make_messy(X, y, seed=5), make_messy(X, y, seed=5)
