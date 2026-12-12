@@ -1,0 +1,7 @@
+# Applies when the app is started from the repository root (`ml2dac-ui` or `streamlit run`).
+[server]
+address = "127.0.0.1"
+maxUploadSize = 50  # MB
+
+[browser]
+gatherUsageStats = false
