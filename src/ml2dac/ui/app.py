@@ -15,7 +15,13 @@ import streamlit as st
 from ml2dac.clustering_cs import ALGORITHM_NAMES
 from ml2dac.cvis import INTERNAL_CVIS
 from ml2dac.experiments import MODES, compare_warm_cold, evaluate_stages
-from ml2dac.meta_learning import ML2DAC, MetaKnowledgeRepository, NoValidClusteringError
+from ml2dac.meta_learning import (
+    ML2DAC,
+    MetaKnowledgeRepository,
+    NoValidClusteringError,
+    explain_meta_learning,
+    meta_feature_shift,
+)
 from ml2dac.optimizers import TrialRecord
 from ml2dac.preprocessing import (
     CATEGORICAL_MISSING,
@@ -46,8 +52,10 @@ from ml2dac.ui.data_generator import (
 from ml2dac.ui.visualizations import (
     benchmark_table,
     convergence_figure,
+    cvi_probability_figure,
     feature_comparison_figure,
     md_escape,
+    meta_shift_figure,
     scatter_figure,
 )
 
@@ -407,6 +415,7 @@ def render_preprocessing_tab(data: dict) -> tuple[PreprocessingResult | None, di
     right.plotly_chart(
         scatter_figure(result.X, y, "Preprocessed data (as ML2DAC sees it)"), width="stretch"
     )
+    render_meta_learning(result)
     st.download_button(
         "Download preprocessing plan (JSON)",
         config.to_json(),
@@ -414,6 +423,49 @@ def render_preprocessing_tab(data: dict) -> tuple[PreprocessingResult | None, di
         mime="application/json",
     )
     return result, config.to_dict()
+
+
+def render_meta_learning(result: PreprocessingResult) -> None:
+    """What meta-learning concludes after every stage (live, no search needed)."""
+    st.markdown("**Meta-learning per stage**")
+    mkr = load_mkr()
+    names = [stage.name for stage in result.stages]
+    views = [explain_meta_learning(stage.X, mkr) for stage in result.stages]
+    reference = views[0].reference_distance
+    table = pd.DataFrame(
+        {
+            "stage": names,
+            "predicted CVI": [v.cvi for v in views],
+            "probability": [round(v.cvi_probabilities[v.cvi], 2) for v in views],
+            "nearest meta-datasets (distance)": [
+                ", ".join(f"{n} ({d:.1f})" for n, d in v.neighbours) for v in views
+            ],
+            "within meta-knowledge": ["no ⚠" if v.out_of_distribution else "yes" for v in views],
+        }
+    )
+    st.dataframe(table, hide_index=True, width="stretch")
+    outside = [n for n, v in zip(names, views, strict=True) if v.out_of_distribution]
+    if outside:
+        st.warning(
+            f"{md_escape(', '.join(outside))}: even the nearest meta-dataset is farther away "
+            f"than {reference:.1f} (95 % of the meta-datasets have a neighbour closer than "
+            "that). CVI prediction and warmstarts are unreliable for this data."
+        )
+    st.caption(
+        "Meta-features are computed on a standardised copy (like the datasets in the MKR), so "
+        "scaling steps do not change them; column selection, imputation, encoding and outlier "
+        "handling do."
+    )
+    left, right = st.columns(2)
+    left.plotly_chart(
+        cvi_probability_figure({n: v.cvi_probabilities for n, v in zip(names, views, strict=True)}),
+        width="stretch",
+    )
+    if len(views) > 1:
+        shift = meta_feature_shift(views, names, mkr.feature_names)
+        right.plotly_chart(meta_shift_figure(shift), width="stretch")
+    else:
+        right.caption("Add pipeline steps to see how they change the meta-features.")
 
 
 def _labels_for(data: dict, result: PreprocessingResult) -> np.ndarray | None:
@@ -598,6 +650,11 @@ def render_results_tab(
         f" from {', '.join(result.similar_datasets) or 'no meta-datasets'}"
         f" · {result.optimization.elapsed:.1f}s"
     )
+    if explain_meta_learning(X, load_mkr()).out_of_distribution:
+        st.warning(
+            "This data lies outside the meta-knowledge (see *Meta-learning per stage* in the "
+            "Preprocessing tab): the predicted CVI and the warmstarts are unreliable."
+        )
     st.json(result.best_config, expanded=False)
 
     left, right = st.columns(2)

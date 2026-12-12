@@ -226,3 +226,15 @@ def test_stage_comparison(at: AppTest, mode: str, k: int) -> None:
 def test_stage_comparison_needs_pipeline_steps(at: AppTest) -> None:
     _small_run(at)
     assert any("Add pipeline steps" in i.value for i in at.tabs[2].info)
+
+
+def test_meta_learning_per_stage_is_shown_live(at: AppTest) -> None:
+    prep = at.tabs[1]
+    assert any("Meta-learning per stage" in m.value for m in prep.markdown)
+    assert any("Add pipeline steps to see" in c.value for c in prep.caption)
+    assert not any("outside the meta-knowledge" in w.value for w in prep.warning)
+    _add_step(at, "outliers")
+    prep = at.tabs[1]
+    assert not at.exception
+    assert not any("Add pipeline steps to see" in c.value for c in prep.caption)
+    assert len(prep.get("plotly_chart")) >= 3  # before/after, CVI per stage, meta-feature shift

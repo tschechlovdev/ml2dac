@@ -152,3 +152,51 @@ def feature_comparison_figure(
         bargap=0.05,
     )
     return fig
+
+
+def cvi_probability_figure(probabilities: dict[str, dict[str, float]]) -> go.Figure:
+    """Grouped bars: predicted CVI probabilities per stage (``{stage: {cvi: p}}``)."""
+    fig = go.Figure()
+    cvis = sorted({c for p in probabilities.values() for c in p})
+    for stage, probs in probabilities.items():
+        fig.add_trace(go.Bar(x=cvis, y=[probs.get(c, 0.0) for c in cvis], name=html.escape(stage)))
+    fig.update_layout(
+        barmode="group",
+        title="Predicted CVI per stage",
+        yaxis_title="probability",
+        legend={"orientation": "h", "y": -0.25},
+        margin={"l": 0, "r": 0, "t": 40, "b": 0},
+    )
+    return fig
+
+
+def meta_shift_figure(shift: pd.DataFrame, top: int = 8, clip: float = 5.0) -> go.Figure:
+    """Heatmap of the meta-features that changed most between stages.
+
+    Values are changes in MKR standard deviations relative to the first stage; colours are
+    clipped at ``±clip`` so that one extreme value does not hide the rest (labels show the
+    true value).
+    """
+    order = shift.abs().max().sort_values(ascending=False).index[:top]
+    data = shift[order]
+    fig = go.Figure(
+        go.Heatmap(
+            z=data.clip(-clip, clip).to_numpy(),
+            x=list(order),
+            y=[html.escape(str(i)) for i in data.index],
+            text=data.round(2).to_numpy(),
+            texttemplate="%{text}",
+            textfont={"size": 13},
+            colorscale="RdBu",
+            reversescale=True,
+            zmin=-clip,
+            zmax=clip,
+            colorbar={"title": "Δ (MKR sd)"},
+        )
+    )
+    fig.update_layout(
+        title="Meta-feature change vs. first stage",
+        yaxis={"autorange": "reversed"},
+        margin={"l": 0, "r": 0, "t": 40, "b": 0},
+    )
+    return fig

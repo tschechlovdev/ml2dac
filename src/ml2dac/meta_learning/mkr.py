@@ -82,6 +82,22 @@ class MetaKnowledgeRepository:
         return self._scaler.transform(self._impute(meta_features))
 
     # -- queries ----------------------------------------------------------------------------
+    def typical_neighbour_distance(self, quantile: float = 0.95) -> float:
+        """``quantile`` of the distances from every meta-dataset to its nearest other one.
+
+        A new dataset whose nearest meta-dataset is farther away than this lies outside the
+        meta-knowledge; CVI prediction and warmstarts are then unreliable.
+        """
+        if len(self.records) < 2:
+            return float("inf")
+        dist, _ = self._tree.query(self._tree.data, k=2)
+        return float(np.quantile(dist[:, 1], quantile))
+
+    def scale(self, meta_features: np.ndarray) -> np.ndarray:
+        """Meta-features in the MKR's standardised space (units: standard deviations over the
+        meta-datasets). Similarity search and CVI prediction work in this space."""
+        return self._transform(meta_features)[0]
+
     @property
     def cvi_names(self) -> list[str]:
         return sorted(
