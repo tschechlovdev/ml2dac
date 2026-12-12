@@ -203,6 +203,11 @@ The server binds to `127.0.0.1` by default (`ml2dac-ui --host … --port …` to
   changed; removed rows are reported, never dropped silently. The plan can be downloaded as
   JSON. ML2DAC runs on exactly this data (meta-features are extracted from a standardised
   copy to match the MKR).
+  *Meta-learning per stage* shows live what ML2DAC concludes after every stage
+  (`ml2dac.meta_learning.explain_meta_learning`): predicted CVI with probabilities, nearest
+  meta-datasets with distances, the meta-features that changed most, and a warning when the
+  data lies outside the meta-knowledge (nearest meta-dataset farther than the 95 % quantile of
+  neighbour distances within the MKR).
 * **AutoML configuration** — auto-predicted vs. manual CVI, optimizer backend, number of
   iterations and warmstarts, algorithm subset / maximum number of clusters (search-space
   pruning), optional cold-start comparison.
