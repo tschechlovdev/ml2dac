@@ -141,130 +141,126 @@ def run_storyline(demo: Demo) -> None:
     main = page.locator("[data-testid='stMain']")
     sidebar = page.locator("[data-testid='stSidebar']")
 
-    # 1 intro
+    def tab(name: str) -> None:
+        demo.click(page.get_by_role("tab", name=name), pause=0.8)
+
+    def run_and_show_results() -> None:
+        demo.click(sidebar.get_by_role("button", name="Run ML2DAC"), pause=0.3)
+        page.get_by_text("Clusters found").wait_for(state="attached", timeout=300_000)
+        demo.settle()
+        tab("Results")
+        demo.settle()
+        demo.scroll_to(main.get_by_text("Best algorithm"), "center")
+
+    def add_step(kind_label: str) -> None:
+        demo.scroll_to(main.get_by_text("Pipeline steps", exact=False), "start")
+        demo.select("Add a step", kind_label, pause=0.6)
+        demo.click(main.get_by_role("button", name="Add step"))
+        demo.settle()
+
+    # intro
     demo.title(
         "ML2DAC",
-        "AutoML for clustering without labels, now with transparent, manual "
-        "preprocessing and visible meta-learning.",
+        "AutoML for clustering without labels, with transparent preprocessing "
+        "and visible meta-learning.",
         seconds=5,
     )
     demo.title(None)
-    demo.caption("Data, preprocessing, AutoML results and a benchmark, step by step.")
-    demo.wait(3.5)
 
-    # 2 messy data
-    demo.caption("Real tables are messy: missing values, mixed units, outliers, IDs.")
-    demo.click(sidebar.get_by_text("Make the data messy"), pause=0.5)
+    # ---- scenario 1: wine -------------------------------------------------------------
+    demo.title("1 · Wine", "Does preprocessing matter? 13 measurements in very different units.")
+    demo.title(None)
+    demo.caption("Real data: the Wine dataset (UCI). Labels are only used to evaluate (ARI).")
+    demo.click(sidebar.get_by_text("Example dataset (real data)"))
+    demo.select("Dataset", "Wine (UCI)")
     demo.settle()
-    demo.scroll_to(main.get_by_text("Injected data-quality problems"), "center")
-    demo.wait(4)
-
-    # 3 nothing happens silently
-    demo.click(page.get_by_role("tab", name="Preprocessing"))
-    demo.caption("Default: no preprocessing. Missing values must be handled explicitly.")
-    demo.scroll_to(main.get_by_text("Missing values in feature column(s)"), "center")
-    demo.wait(4.5)
-
-    # 4 column plan: impute x1 with the median (cell of the data editor grid)
-    demo.caption("Column plan: impute x1 with the median. Every decision is visible.")
-    editor = page.locator("[class*='st-key-plan_numeric']").first
-    demo.scroll_to(editor, "center")
-    box = editor.bounding_box()
-    x, y = box["x"] + box["width"] * 0.85, box["y"] + 35 + 17  # row 'x1', column 'missing'
-    page.mouse.move(x, y, steps=25)
-    demo.wait(0.4)
-    page.mouse.dblclick(x, y)
-    demo.wait(1.0)
-    demo.click(page.get_by_text("median", exact=True).last, pause=0.4)
-    page.keyboard.press("Escape")
-    demo.settle()
-    demo.scroll_to(main.get_by_text("Meta-learning per stage", exact=True))
-    demo.caption(
-        "Meta-learning: this data lies far outside the meta-knowledge, "
-        "so the CVI prediction is unreliable."
-    )
-    demo.wait(6)
-
-    # 5 scaling
+    tab("Preprocessing")
+    demo.caption("Default: no preprocessing. Every step would be explicit and visible.")
     demo.scroll_to(main.get_by_text("Pipeline steps", exact=False), "start")
-    demo.caption("Add optional steps, in any order, each with its own parameters.")
-    demo.select("Add a step", "Scaling", pause=0.6)
-    demo.click(main.get_by_role("button", name="Add step"))
-    demo.settle()
-    demo.wait(1.5)
-
-    # 6 outliers
-    demo.select("Add a step", "Outlier handling", pause=0.6)
-    demo.click(main.get_by_role("button", name="Add step"))
-    demo.settle()
-    demo.caption("Outlier handling: IQR, z-score, Isolation Forest or LOF.")
-    demo.scroll_to(main.get_by_text("2 · Outlier handling"), "center")
     demo.wait(3)
-    demo.scroll_to(main.get_by_text("Pipeline", exact=True), "start")
-    demo.caption("Each step reports what it changed; removed rows are never dropped silently.")
-    demo.wait(4.5)
-    demo.scroll_to(main.get_by_text("Meta-learning per stage", exact=True))
-    demo.caption(
-        "Scaling leaves meta-learning unchanged; removing outliers brings the data back "
-        "into the meta-knowledge, and the predicted CVI switches."
-    )
-    demo.wait(7)
-
-    # 7 order matters
-    demo.scroll_to(main.get_by_text("2 · Outlier handling"), "center")
-    demo.caption("Steps can be reordered, e.g. remove outliers before scaling.")
-    demo.click(main.get_by_role("button", name="↑").nth(1))
-    demo.settle()
-    demo.wait(2.5)
-
-    # 8 run
-    demo.caption("Run ML2DAC: meta-learning selects CVI and warmstarts, then the search runs.")
-    demo.click(sidebar.get_by_role("button", name="Run ML2DAC"), pause=0.3)
-    page.get_by_text("Clusters found").wait_for(state="attached", timeout=180_000)
-    demo.settle()
-    demo.click(page.get_by_role("tab", name="Results"))
-    demo.scroll_to(main.get_by_text("Best algorithm"), "start")
+    demo.caption("Run ML2DAC on the raw data ...")
+    run_and_show_results()
+    demo.caption("Without preprocessing: 12 clusters, ARI 0.14. The largest units dominate.")
     demo.wait(5)
 
-    # 9 compare stages: apply the top-3 configurations of this run to every stage
-    section = main.get_by_role("heading", name="Compare preprocessing stages")
-    demo.scroll_to(section, "start")
-    demo.caption("Compare stages: apply the 3 best configurations to the data after every step.")
-    slider = main.locator("[data-testid='stSlider']").filter(has_text="Configurations per stage")
-    handle = slider.get_by_role("slider")
-    demo.move_to(handle)
-    handle.focus()
-    for _ in range(2):
-        page.keyboard.press("ArrowRight")
-        demo.wait(0.4)
-    demo.settle()
-    demo.click(main.get_by_role("button", name="Compare stages"), pause=0.3)
-    main.get_by_text("CVI scores are only comparable").wait_for(timeout=180_000)
-    demo.settle()
-    demo.scroll_to(main.get_by_text("CVI scores are only comparable"), "start")
-    demo.caption("CVI scores compare only within a stage; ARI compares across stages.")
-    demo.wait(6)
-    page.mouse.wheel(0, 700)
-    demo.wait(4)
+    tab("Preprocessing")
+    demo.caption("Add one step: standard scaling.")
+    add_step("Scaling")
+    demo.wait(1.5)
+    run_and_show_results()
+    demo.caption("With standard scaling: 3 clusters, ARI 0.90.")
+    demo.wait(5.5)
 
-    # 10 compare stages: rerun ML2DAC on every stage
-    demo.scroll_to(section, "start")
-    demo.caption("Or run ML2DAC again on every stage: it adapts CVI and configurations.")
-    demo.click(main.get_by_text("Run ML2DAC again on every stage"))
-    demo.click(main.get_by_role("button", name="Compare stages"), pause=0.3)
-    main.get_by_text("Mode: Run ML2DAC again").wait_for(timeout=300_000)
+    # ---- scenario 2: breast cancer --------------------------------------------------
+    demo.title(
+        "2 · Breast cancer",
+        "When meta-learning cannot see the preprocessing.",
+    )
+    demo.title(None)
+    demo.select("Dataset", "Breast cancer Wisconsin, diagnostic (UCI)")
     demo.settle()
-    demo.scroll_to(main.get_by_text("CVI scores are only comparable"), "start")
-    demo.caption("A higher CVI does not always mean a better clustering: compare it with ARI.")
+    tab("Preprocessing")
+    demo.caption("Start again without preprocessing.")
+    demo.scroll_to(main.get_by_text("Pipeline steps", exact=False), "start")
+    demo.click(main.get_by_role("button", name="✕"))
+    demo.settle()
+    run_and_show_results()
+    demo.caption("Raw data: meta-learning predicts the CVI COP, ARI 0.29.")
+    demo.wait(5)
+
+    tab("Preprocessing")
+    demo.caption("Add standard scaling, which helped on Wine ...")
+    add_step("Scaling")
+    demo.scroll_to(main.get_by_text("Meta-learning per stage", exact=True))
+    demo.caption(
+        "Meta-learning still predicts COP: meta-features are computed on standardised "
+        "data, so scaling is invisible to it."
+    )
     demo.wait(7)
+    run_and_show_results()
+    demo.caption("With scaling, the predicted CVI gives only ARI 0.10.")
+    demo.wait(4.5)
 
-    # 11 outro
+    section = main.get_by_role("heading", name="Which CVI would have been best?")
+    demo.scroll_to(section, "start")
+    demo.caption("Which CVI would have been best? Run ML2DAC once per CVI on the same data.")
+    demo.click(main.get_by_role("button", name="Compare CVIs"), pause=0.3)
+    main.get_by_text("ARI per CVI").first.wait_for(state="attached", timeout=300_000)
+    demo.settle()
+    demo.wait(1.5)
+    demo.scroll_to(main.get_by_text("would reach").first, "end")
+    demo.caption(
+        "Silhouette would reach ARI 0.65. The preprocessing changed which CVI fits, "
+        "but not the prediction."
+    )
+    demo.wait(8)
+
+    tab("Preprocessing")
+    demo.caption("Now remove outliers with an Isolation Forest (5 %).")
+    add_step("Outlier handling")
+    method = main.locator("[data-testid='stSelectbox']").filter(has_text="Method").nth(1)
+    demo.click(method, pause=0.5)
+    demo.click(page.get_by_role("option", name="isolation forest", exact=True), pause=0.5)
+    demo.settle()
+    demo.scroll_to(main.get_by_text("2 · Outlier handling"), "start")
+    demo.wait(3.5)
+    demo.scroll_to(main.get_by_text("Meta-learning per stage", exact=True))
+    demo.caption(
+        "Outlier removal changes the meta-features: the prediction switches to Calinski-Harabasz."
+    )
+    demo.wait(7)
+    run_and_show_results()
+    demo.caption("ARI 0.73: meta-learning works again once it can see the change.")
+    demo.wait(5.5)
+
+    # outro
     demo.caption(None)
     demo.title(
         "Takeaways",
-        "Explicit, reproducible preprocessing · meta-learning made visible per stage · "
-        "results compared step by step",
-        seconds=6,
+        "Preprocessing matters (Wine: ARI 0.14 → 0.90) · meta-features do not see every "
+        "preprocessing step, so the predicted CVI can be wrong (Breast cancer: 0.10 vs. "
+        "0.65) · ML2DAC makes both visible and comparable.",
+        seconds=8,
     )
 
 

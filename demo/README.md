@@ -1,6 +1,6 @@
 # ML2DAC demo: clickthrough and recording
 
-A ~3 minute walkthrough of the UI: from messy data via explicit preprocessing to comparing
+A ~4 minute walkthrough of the UI: from messy data via explicit preprocessing to comparing
 clustering results stage by stage. The same storyline serves as live demo script and as the
 basis for the demo video.
 
@@ -19,19 +19,21 @@ browser, overlays captions and a visible cursor, and stops the app again. Option
 
 ## Storyline
 
-| # | Scene | What to click | What to say / caption |
-|---|-------|---------------|-----------------------|
-| 1 | Intro | – | ML2DAC: AutoML for clustering without labels; this demo adds transparent, manual preprocessing. |
-| 2 | Messy data | Sidebar: *Make the data messy* → **Data** tab | Real tables have missing values, different units, outliers, categorical and ID columns. |
-| 3 | Nothing happens silently | **Preprocessing** tab | Default is *no preprocessing*. ML2DAC cannot run before missing values are handled explicitly. |
-| 4 | Column plan | Set `x1` → *median* | Every decision is visible and reported. Meta-learning warns: the data lies far outside the meta-knowledge (nearest meta-dataset at distance ~84, typical < 4.2). |
-| 5 | Scaling | *Add a step* → Scaling (standard) | Scaling does not change what meta-learning concludes (meta-features are computed on standardised data). |
-| 6 | Outliers | *Add a step* → Outlier handling (IQR) | Removing outliers moves the data into the meta-knowledge; the predicted CVI switches. Removed rows are reported. |
-| 7 | Order matters | Move the outlier step up (↑) | Steps can be reordered and configured; multivariate methods such as LOF depend on the scaling before them. |
-| 8 | Run | Sidebar: *Run ML2DAC* → **Results** | Meta-learning picks the CVI and warmstarts; the optimizer searches algorithm and hyperparameters. |
-| 9 | Compare stages (apply) | *Compare preprocessing stages*: 3 configurations, *Compare stages* | The best configurations applied to every stage. CVI scores are only comparable within a stage; ARI across stages. |
-| 10 | Compare stages (rerun) | Mode *Run ML2DAC again on every stage* → *Compare stages* | ML2DAC adapts to each stage. A higher CVI does not always mean a better clustering. |
-| 11 | Outro | – | Takeaways: explicit preprocessing, meta-learning made visible, stage-by-stage comparison. |
+Two scenarios on real data (example datasets, seed 0, default settings; numbers checked
+against the library):
+
+| # | Scene | What to click | Caption / message |
+|---|-------|---------------|-------------------|
+| 0 | Intro | – | AutoML for clustering without labels, transparent preprocessing, visible meta-learning. |
+| 1 | Wine, raw | *Example dataset* → Wine, *Run ML2DAC* | No preprocessing: 12 clusters, ARI 0.14; the largest units dominate. |
+| 2 | Wine, scaled | *Add a step* → Scaling, *Run* | Standard scaling: 3 clusters, ARI 0.90. |
+| 3 | Breast cancer, raw | Dataset → Breast cancer, remove the step, *Run* | Meta-learning predicts COP, ARI 0.29. |
+| 4 | Breast cancer, scaled | *Add a step* → Scaling, Meta-learning per stage | Prediction stays COP: meta-features are computed on standardised data, scaling is invisible. |
+| 5 | Run | *Run* | Predicted CVI gives only ARI 0.10. |
+| 6 | Which CVI? | *Compare CVIs* | Silhouette would reach 0.65: preprocessing changed which CVI fits, not the prediction. |
+| 7 | Outliers | *Add a step* → Outlier handling, Isolation Forest | Meta-features change, prediction switches to Calinski-Harabasz. |
+| 8 | Run | *Run* | ARI 0.73. |
+| 9 | Takeaways | – | Preprocessing matters; meta-features do not see every step; ML2DAC makes both visible. |
 
 ## Talking points (live demo)
 
