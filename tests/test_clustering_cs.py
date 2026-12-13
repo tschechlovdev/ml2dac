@@ -11,6 +11,7 @@ import pytest
 from ml2dac.clustering_cs import (
     ALGORITHM_NAMES,
     FAILURE_SCORE,
+    MAX_CLUSTER_SHARE,
     MAX_NOISE_FRACTION,
     NOISE_WEIGHTED_CVIS,
     ClusteringEvaluator,
@@ -236,3 +237,24 @@ def test_affinity_propagation_refuses_huge_datasets(monkeypatch, blobs) -> None:
     with pytest.raises(ValueError, match="too large"):
         run_config(config, blobs[0], space)
     assert not ClusteringEvaluator(blobs[0], space)(config).valid
+
+
+def test_degenerate_clusterings_are_rejected() -> None:
+    """One giant cluster plus isolated outliers must not win (e.g. silhouette prefers it)."""
+    rng = np.random.default_rng(0)
+    X = np.vstack([rng.normal(size=(198, 2)), [[25.0, 25.0], [-25.0, 25.0]]])
+    space = SearchSpace(6)
+    # single linkage with 3 clusters isolates the two outliers: 198 + 1 + 1 points
+    config = {"algorithm": "agglomerative", "params": {"n_clusters": 3, "linkage": "single"}}
+    labels = run_config(config, X, space, seed=0)
+    assert np.bincount(labels).max() / len(X) > MAX_CLUSTER_SHARE  # precondition
+    result = ClusteringEvaluator(X, space, cvi="silhouette")(config)
+    assert not result.valid and result.score == FAILURE_SCORE
+    assert result.n_clusters == 3  # still reported for the history
+
+
+def test_balanced_clusterings_pass_the_size_guard(blobs) -> None:
+    X, _ = blobs
+    config = {"algorithm": "kmeans", "params": {"n_clusters": 3, "init": "k-means++"}}
+    result = ClusteringEvaluator(X, SearchSpace(6), cvi="silhouette")(config)
+    assert result.valid and result.score > 0
