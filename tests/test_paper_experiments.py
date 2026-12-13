@@ -1,0 +1,82 @@
+"""Smoke tests for the paper experiment runner and summary (small grid, few trials)."""
+
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import ml2dac.clustering_cs.evaluation as evaluation
+from ml2dac.experiments import real_world, summary
+from ml2dac.meta_learning import MetaKnowledgeRepository
+
+
+@pytest.fixture(scope="module")
+def labelled_csv(tmp_path_factory):
+    rng = np.random.default_rng(0)
+    centers = np.array([[0, 0, 0], [6, 6, 0], [0, 6, 6]])
+    X = np.vstack([rng.normal(c, 1.0, size=(40, 3)) * [1, 50, 1] for c in centers])
+    df = pd.DataFrame(X, columns=["a", "b", "c"])
+    df.loc[3, "a"] = np.nan  # imputed by the column plan
+    df["class"] = np.repeat(["x", "y", "z"], 40)
+    path = tmp_path_factory.mktemp("data") / "toy.csv"
+    df.to_csv(path, index=False)
+    return path
+
+
+@pytest.fixture(scope="module")
+def results(labelled_csv, tmp_path_factory):
+    out = tmp_path_factory.mktemp("results")
+    real_world.main(
+        ["--data", str(labelled_csv), "--out", str(out), "--seeds", "0,1",
+         "--n-trials", "4", "--pipelines", "raw,standard"]
+    )  # fmt: skip
+    return out
+
+
+def test_load_labelled_csv(labelled_csv):
+    features, y = real_world.load_labelled_csv(labelled_csv, max_rows=50)
+    assert list(features.columns) == ["a", "b", "c"]
+    assert len(features) == len(y) == 50
+    assert set(np.unique(y)) <= {0, 1, 2}
+
+
+def test_grid_rows(results):
+    rows = [json.loads(line) for line in (results / "toy.jsonl").read_text().splitlines()]
+    df = pd.DataFrame(rows)
+    n_cvis = len(real_world.INTERNAL_CVIS)
+    # 2 pipelines x (2 oracle seeds + 2 guards x 2 seeds x all CVIs)
+    assert len(df) == 2 * (2 + 2 * 2 * n_cvis)
+    assert df.ari.between(-1, 1).all()
+    runs = df[df.cvi != "oracle_kmeans"]
+    assert (runs.groupby(["pipeline", "guard", "seed"]).is_predicted.sum() == 1).all()
+    assert (df.true_k == 3).all()
+
+
+def test_guard_is_restored(results):
+    assert evaluation.MAX_CLUSTER_SHARE == real_world.GUARD_ON
+
+
+def test_guard_off_allows_one_dominant_cluster(labelled_csv):
+    features, y = real_world.load_labelled_csv(labelled_csv)
+    mkr = MetaKnowledgeRepository.default()
+    rows = list(
+        real_world.run_dataset("toy", features, y, mkr, seeds=[0], pipelines=["raw"],
+                               cvis=["silhouette"], guards=[False], n_trials=3)
+    )  # fmt: skip
+    assert [r.guard for r in rows if r.cvi != "oracle_kmeans"] == [False]
+
+
+def test_summary(results, tmp_path):
+    path = summary.write_summary(summary.load(results), tmp_path)
+    text = path.read_text()
+    for heading in ["Preprocessing", "Cluster-size guard", "Predicted vs. best", "Wilcoxon"]:
+        assert heading in text
+    table = summary.preprocessing_table(summary.load(results))
+    assert list(table.index) == ["raw", "standard"]
+    assert table["k-means, true k"].notna().all()
+
+
+def test_summary_without_results(tmp_path):
+    with pytest.raises(ValueError):
+        summary.load(tmp_path)

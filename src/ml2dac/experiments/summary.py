@@ -1,0 +1,218 @@
+"""Summarise the paper grid (see :mod:`.real_world`) into tables, statistics and figures.
+
+    python -m ml2dac.experiments.summary --results results/ --out results/summary
+
+Writes ``summary.md`` (tables + Wilcoxon tests) and, if matplotlib is installed, PNG figures.
+All numbers are means over datasets of per-dataset means over seeds.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from scipy.stats import wilcoxon
+
+ORDER = ["raw", "standard", "robust", "standard+iforest"]
+
+
+def to_markdown(table: pd.DataFrame) -> str:
+    """Markdown table without the optional ``tabulate`` dependency."""
+    head = [table.index.name or ""] + [str(c) for c in table.columns]
+    lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    for idx, row in table.iterrows():
+        cells = [str(idx)] + ["" if pd.isna(v) else f"{v:.3f}" for v in row]
+        lines.append("| " + " | ".join(cells) + " |")
+    return "\n".join(lines)
+
+
+def load(results: Path) -> pd.DataFrame:
+    rows = [
+        json.loads(line)
+        for f in sorted(results.glob("*.jsonl"))
+        for line in f.read_text().splitlines()
+        if line
+    ]
+    if not rows:
+        raise ValueError(f"No *.jsonl results in {results}")
+    return pd.DataFrame(rows)
+
+
+def ml2dac_runs(df: pd.DataFrame, guard: bool = True) -> pd.DataFrame:
+    """The regular ML2DAC result: the run with the predicted CVI."""
+    return df[(df.cvi != "oracle_kmeans") & df.is_predicted & (df.guard == guard)]
+
+
+def preprocessing_table(df: pd.DataFrame) -> pd.DataFrame:
+    """Mean ARI per pipeline: ML2DAC (guard on/off), best CVI per run, k-means with true k."""
+    per_ds = {}
+    for guard in (True, False):
+        runs = ml2dac_runs(df, guard)
+        per_ds[f"ML2DAC{'' if guard else ' (no guard)'}"] = runs.groupby(
+            ["pipeline", "dataset"]
+        ).ari.mean()
+    grid = df[(df.cvi != "oracle_kmeans") & df.guard]
+    best = grid.groupby(["pipeline", "dataset", "seed"]).ari.max()
+    per_ds["best CVI (oracle)"] = best.groupby(["pipeline", "dataset"]).mean()
+    oracle = df[df.cvi == "oracle_kmeans"]
+    per_ds["k-means, true k"] = oracle.groupby(["pipeline", "dataset"]).ari.mean()
+    table = pd.DataFrame(per_ds).groupby("pipeline").mean()
+    table["out of distribution"] = df.groupby("pipeline").out_of_distribution.mean()
+    return table.reindex([p for p in ORDER if p in table.index])
+
+
+def last_pipeline(df: pd.DataFrame) -> str:
+    """The most processed pipeline present (``standard+iforest`` for the full grid)."""
+    return [p for p in ORDER if p in set(df.pipeline)][-1]
+
+
+def guard_table(df: pd.DataFrame, pipeline: str | None = None) -> pd.DataFrame:
+    """Mean ARI per CVI with and without the cluster-size guard."""
+    pipeline = pipeline or last_pipeline(df)
+    grid = df[(df.cvi != "oracle_kmeans") & (df.pipeline == pipeline)]
+    per_ds = grid.groupby(["cvi", "guard", "dataset"]).ari.mean().groupby(["cvi", "guard"]).mean()
+    table = per_ds.unstack("guard").rename(columns={True: "guard", False: "no guard"})
+    auto = {g: ml2dac_runs(df[df.pipeline == pipeline], g) for g in (True, False)}
+    table.loc["ML2DAC (predicted)"] = [
+        auto[False].groupby("dataset").ari.mean().mean(),
+        auto[True].groupby("dataset").ari.mean().mean(),
+    ]
+    return table[["no guard", "guard"]]
+
+
+def regret_table(df: pd.DataFrame) -> pd.DataFrame:
+    """Per pipeline: ARI of the predicted CVI vs. the best CVI, and how often they differ."""
+    grid = df[(df.cvi != "oracle_kmeans") & df.guard]
+    per_run = grid.groupby(["pipeline", "dataset", "seed"]).apply(
+        lambda g: pd.Series(
+            {
+                "predicted": g.loc[g.is_predicted, "ari"].mean(),
+                "best": g.ari.max(),
+                "best_cvi": g.loc[g.ari.idxmax(), "cvi"],
+                "predicted_cvi": g.predicted_cvi.iloc[0],
+            }
+        ),
+        include_groups=False,
+    )
+    per_run["regret"] = per_run.best - per_run.predicted
+    table = per_run.groupby("pipeline")[["predicted", "best", "regret"]].mean()
+    return table.reindex([p for p in ORDER if p in table.index])
+
+
+def scaling_blindness(df: pd.DataFrame) -> dict[str, int]:
+    """Datasets where the predicted CVI is the same for raw and standard data, but the best
+    CVI (majority over seeds) differs."""
+    grid = df[(df.cvi != "oracle_kmeans") & df.guard & df.pipeline.isin(["raw", "standard"])]
+    mean = grid.groupby(["dataset", "pipeline", "cvi"]).ari.mean()
+    best = mean.groupby(["dataset", "pipeline"]).idxmax().map(lambda t: t[2]).unstack()
+    pred = grid.groupby(["dataset", "pipeline"]).predicted_cvi.first().unstack()
+    same_pred = pred["raw"] == pred["standard"]
+    return {
+        "datasets": int(len(pred)),
+        "same predicted CVI": int(same_pred.sum()),
+        "best CVI changes": int((best["raw"] != best["standard"])[same_pred].sum()),
+    }
+
+
+def paired_test(a: pd.Series, b: pd.Series) -> str:
+    """Wilcoxon signed-rank test over datasets (two-sided)."""
+    joined = pd.concat([a, b], axis=1, keys=["a", "b"]).dropna()
+    if len(joined) < 5 or np.allclose(joined.a, joined.b):
+        return f"n={len(joined)}, not testable"
+    stat = wilcoxon(joined.a, joined.b)
+    return f"n={len(joined)}, mean diff {np.mean(joined.b - joined.a):+.3f}, p={stat.pvalue:.3g}"
+
+
+def tests(df: pd.DataFrame) -> dict[str, str]:
+    on = ml2dac_runs(df, True).groupby(["pipeline", "dataset"]).ari.mean()
+    off = ml2dac_runs(df, False).groupby(["pipeline", "dataset"]).ari.mean()
+    out = {}
+    if {"raw", "standard"} <= set(on.index.get_level_values(0)):
+        out["raw -> standard (ML2DAC)"] = paired_test(on["raw"], on["standard"])
+    if {"raw", "standard+iforest"} <= set(on.index.get_level_values(0)):
+        out["raw -> standard+iforest (ML2DAC)"] = paired_test(on["raw"], on["standard+iforest"])
+    for pipeline in on.index.get_level_values(0).unique():
+        out[f"guard off -> on ({pipeline})"] = paired_test(off[pipeline], on[pipeline])
+    return out
+
+
+def figures(df: pd.DataFrame, out: Path) -> list[Path]:
+    try:
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError:
+        return []
+    paths = []
+    t = preprocessing_table(df)
+    fig, ax = plt.subplots(figsize=(7, 3.2), dpi=200)
+    cols = ["ML2DAC (no guard)", "ML2DAC", "best CVI (oracle)", "k-means, true k"]
+    t[cols].plot.bar(ax=ax, rot=0, width=0.8, color=["#b0b7c3", "#1f6feb", "#7fb3ff", "#999"])
+    ax.set_ylabel("mean ARI")
+    ax.set_xlabel("")
+    ax.legend(frameon=False, fontsize=7, ncol=2)
+    ax.spines[["top", "right"]].set_visible(False)
+    fig.tight_layout()
+    paths.append(out / "preprocessing.png")
+    fig.savefig(paths[-1])
+    g = guard_table(df)
+    fig, ax = plt.subplots(figsize=(7, 3.2), dpi=200)
+    g.plot.bar(ax=ax, rot=30, width=0.8, color=["#b0b7c3", "#1f6feb"])
+    ax.set_ylabel("mean ARI")
+    ax.legend(frameon=False, fontsize=7)
+    ax.spines[["top", "right"]].set_visible(False)
+    fig.tight_layout()
+    paths.append(out / "guard.png")
+    fig.savefig(paths[-1])
+    r = regret_table(df)
+    fig, ax = plt.subplots(figsize=(7, 3.2), dpi=200)
+    r[["predicted", "best"]].plot.bar(ax=ax, rot=0, width=0.7, color=["#d62728", "#1f77b4"])
+    ax.set_ylabel("mean ARI")
+    ax.legend(["predicted CVI", "best CVI (oracle)"], frameon=False, fontsize=7)
+    ax.spines[["top", "right"]].set_visible(False)
+    fig.tight_layout()
+    paths.append(out / "regret.png")
+    fig.savefig(paths[-1])
+    plt.close("all")
+    return paths
+
+
+def write_summary(df: pd.DataFrame, out: Path) -> Path:
+    out.mkdir(parents=True, exist_ok=True)
+    seeds = sorted(df.seed.unique())
+    parts = [
+        "# ML2DAC paper experiments",
+        f"{df.dataset.nunique()} datasets, seeds {seeds}, {len(df)} runs.",
+        "## Preprocessing (mean ARI)",
+        to_markdown(preprocessing_table(df)),
+        f"## Cluster-size guard ({last_pipeline(df)}, mean ARI per CVI)",
+        to_markdown(guard_table(df)),
+        "## Predicted vs. best CVI (guard on)",
+        to_markdown(regret_table(df)),
+        "## Scaling blindness (raw vs. standard)",
+        "\n".join(f"- {k}: {v}" for k, v in scaling_blindness(df).items()),
+        "## Paired Wilcoxon tests over datasets",
+        "\n".join(f"- {k}: {v}" for k, v in tests(df).items()),
+    ]
+    path = out / "summary.md"
+    path.write_text("\n\n".join(parts) + "\n")
+    figures(df, out)
+    return path
+
+
+def main(argv: list[str] | None = None) -> Path:
+    parser = argparse.ArgumentParser(description="Summarise paper experiment results.")
+    parser.add_argument("--results", type=Path, default=Path("results"))
+    parser.add_argument("--out", type=Path, default=Path("results/summary"))
+    args = parser.parse_args(argv)
+    path = write_summary(load(args.results), args.out)
+    print(path.read_text())
+    return path
+
+
+if __name__ == "__main__":
+    main()

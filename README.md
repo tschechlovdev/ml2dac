@@ -168,6 +168,23 @@ random seed and MKR. See [`examples/demo_clustering.py`](examples/demo_clusterin
 runnable tour including warmstart-vs-coldstart comparison
 (`ml2dac.experiments.compare_warm_cold`).
 
+### Paper experiments (real-world data)
+
+The grid behind the demo paper (preprocessing pipelines x cluster-size guard on/off x all
+internal CVIs x seeds, plus k-means with the true k as reference) runs on the labelled
+datasets in `real_world_data/` (Git LFS):
+
+```bash
+pip install -e ".[paper]"
+python -m ml2dac.experiments.real_world --data real_world_data/wine.csv --out results
+python -m ml2dac.experiments.summary --results results --out results/summary
+```
+
+On GitHub, the manually triggered workflow **Paper experiments**
+([`.github/workflows/experiments.yml`](.github/workflows/experiments.yml)) runs one job per
+dataset and uploads the JSON lines, `summary.md` (tables + Wilcoxon tests) and figures as
+artifacts.
+
 ### Building your own MKR (learning phase)
 
 ```python
@@ -288,7 +305,7 @@ src/ml2dac/
 ├── optimizers/      Optuna (TPE), random search, SMAC behind one interface
 ├── preprocessing/   manual, transparent preprocessing pipeline with step reports
 ├── mcp/             MCP server for agents (ml2dac-mcp) around a stateful service
-├── experiments/     warm- vs. cold-start benchmark
+├── experiments/     warm- vs. cold-start benchmark, paper grid (real_world, summary)
 ├── ui/              Streamlit app, Plotly figures, dataset generators
 └── data/            pre-built default MKR
 ```
