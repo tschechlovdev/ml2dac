@@ -183,7 +183,7 @@ def figures(df: pd.DataFrame, out: Path) -> list[Path]:
 
 def write_summary(df: pd.DataFrame, out: Path) -> Path:
     out.mkdir(parents=True, exist_ok=True)
-    seeds = sorted(df.seed.unique())
+    seeds = sorted(int(s) for s in df.seed.unique())
     parts = [
         "# ML2DAC paper experiments",
         f"{df.dataset.nunique()} datasets, seeds {seeds}, {len(df)} runs.",
