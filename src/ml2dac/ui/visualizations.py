@@ -200,3 +200,24 @@ def meta_shift_figure(shift: pd.DataFrame, top: int = 8, clip: float = 5.0) -> g
         margin={"l": 0, "r": 0, "t": 40, "b": 0},
     )
     return fig
+
+
+def cvi_ari_figure(outcomes) -> go.Figure:
+    """ARI per CVI (one ML2DAC run each); the predicted CVI is highlighted."""
+    names = [o.cvi for o in outcomes]
+    fig = go.Figure(
+        go.Bar(
+            x=names,
+            y=[0.0 if o.ari is None else o.ari for o in outcomes],
+            marker_color=["#d62728" if o.predicted else "#1f77b4" for o in outcomes],
+            text=["predicted" if o.predicted else "" for o in outcomes],
+            textposition="outside",
+        )
+    )
+    fig.update_layout(
+        title="ARI per CVI (red: predicted by meta-learning)",
+        yaxis_title="ARI",
+        yaxis_range=[min(0.0, min((o.ari or 0.0) for o in outcomes)), 1.05],
+        margin={"l": 0, "r": 0, "t": 40, "b": 0},
+    )
+    return fig
