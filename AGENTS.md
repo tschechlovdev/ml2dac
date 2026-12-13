@@ -108,6 +108,7 @@ src/ml2dac/
 ├── meta_learning/   meta-features, MKR, learning phase, application phase (ML2DAC)
 ├── optimizers/      Optuna, random search, SMAC behind one interface
 ├── preprocessing/   manual, transparent preprocessing pipeline with step reports
+├── mcp/             MCP server for agents (ml2dac-mcp); same security rules as the UI
 ├── experiments/     warm- vs. cold-start benchmark
 ├── ui/              Streamlit app, Plotly figures, dataset generators
 └── data/            pre-built default MKR
@@ -117,6 +118,7 @@ tests/               pytest suite (unit, integration, UI via streamlit.testing)
 Useful commands:
 
 ```bash
-pip install -e ".[dev,ui]"   # library + tests + UI
-ml2dac-ui                    # start the UI on 127.0.0.1:8501
+pip install -e ".[dev,ui,mcp]"   # library + tests + UI + MCP server
+ml2dac-ui                        # start the UI on 127.0.0.1:8501
+ml2dac-mcp                       # MCP server (stdio) for agents
 ```
