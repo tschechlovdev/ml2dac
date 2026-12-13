@@ -190,7 +190,8 @@ The server binds to `127.0.0.1` by default (`ml2dac-ui --host … --port …` to
 
 ![ML2DAC Streamlit UI](assets/ui_screenshot.png)
 
-* **Dataset** — synthetic generators (Gaussian, anisotropic and varied-variance blobs, moons,
+* **Dataset** — example datasets with known classes (Wine, Breast cancer Wisconsin,
+  Iris; UCI, CC BY 4.0, shipped with scikit-learn), synthetic generators (Gaussian, anisotropic and varied-variance blobs, moons,
   circles, `make_classification`) with controls for sample/feature/cluster count, noise and
   seed, or upload your own CSV. *Make the data messy* injects missing values, a categorical
   column, outliers, a feature in a different unit and an ID column to demonstrate
@@ -214,6 +215,9 @@ The server binds to `127.0.0.1` by default (`ml2dac-ui --host … --port …` to
 * **Results** — 2D/3D Plotly scatter plots (raw data, ground truth, predicted clusters),
   live progress bar, best configuration, convergence curve, CVI prediction probabilities and
   the full optimization history.
+  With ground truth, the Results tab shows the ARI and *Which CVI would have been best?*
+  runs ML2DAC once per CVI (`ml2dac.experiments.compare_cvis`) to show when the predicted
+  CVI does not fit the data.
   *Compare preprocessing stages* shows the top-1..3 clusterings after every stage, either by
   applying this run's best configurations to every stage or by running ML2DAC again per stage
   (`ml2dac.experiments.evaluate_stages`), with ARI when ground truth exists.
