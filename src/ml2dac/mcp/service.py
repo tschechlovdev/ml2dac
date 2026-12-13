@@ -20,6 +20,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from sklearn import datasets as sk_datasets
 from sklearn.metrics import adjusted_rand_score
 
 from ml2dac.experiments import MODES, evaluate_stages, top_configs
@@ -48,6 +49,17 @@ MAX_ITEMS = 20  # per kind (datasets, pipelines, runs); the oldest is evicted
 SAMPLE_ROWS = 3
 MAX_SUMMARY_FEATURES = 20
 
+#: Small real-world example datasets bundled with scikit-learn (UCI, CC BY 4.0). The class
+#: labels are used only as ground truth for ARI, never as a feature.
+EXAMPLES: dict[str, tuple[str, Any]] = {
+    "iris": ("Iris (UCI, via scikit-learn)", sk_datasets.load_iris),
+    "wine": ("Wine (UCI, via scikit-learn)", sk_datasets.load_wine),
+    "breast_cancer": (
+        "Breast Cancer Wisconsin Diagnostic / WDBC (UCI, via scikit-learn)",
+        sk_datasets.load_breast_cancer,
+    ),
+}
+
 GUIDE = """\
 # Analysing a dataset with ML2DAC (MCP)
 
@@ -56,7 +68,8 @@ index (CVI) and warmstart configurations, then an optimizer searches algorithm a
 hyperparameters.
 
 ## Recommended workflow
-1. `load_dataset` (CSV below the allowed directory, or a generator) -> inspect the profile:
+1. `load_dataset` (CSV below the allowed directory, a generator, or a built-in example:
+   iris, wine, breast_cancer) -> inspect the profile:
    column kinds, missing values, distinct values.
 2. `preprocess` with an explicit plan. Default = no preprocessing: numeric columns as they
    are, categorical columns ignored, missing values NOT handled (an error tells you which
@@ -187,10 +200,18 @@ class ML2DACService:
         seed: int = 0,
         messy: bool = False,
         label_column: str | None = None,
+        example: str | None = None,
     ) -> dict:
-        if (path is None) == (generator is None):
-            raise ValueError("Pass either 'path' (CSV file) or 'generator'")
-        if path is not None:
+        if sum(x is not None for x in (path, generator, example)) != 1:
+            raise ValueError("Pass either 'path' (CSV file), 'generator' or 'example'")
+        if example is not None:
+            if example not in EXAMPLES:
+                raise ValueError(f"Unknown example '{example}'. Choose from {list(EXAMPLES)}")
+            description, loader = EXAMPLES[example]
+            bunch = loader()
+            df = pd.DataFrame(bunch.data, columns=[str(c) for c in bunch.feature_names])
+            dataset = _Dataset(df, description, y=np.asarray(bunch.target))
+        elif path is not None:
             file = self._safe_path(path)
             df = read_uploaded_dataframe(file.read_bytes(), max_rows=MAX_ROWS)
             if label_column is not None and label_column not in df.columns:
@@ -222,7 +243,7 @@ class ML2DACService:
                 "n_columns": ds.df.shape[1],
                 "columns": profile_dataframe(ds.df).to_dict(orient="records"),
                 "sample_rows": sample,
-                "ground_truth": "generator labels"
+                "ground_truth": "known labels (generator or example classes)"
                 if ds.y is not None
                 else (f"column '{ds.label_column}'" if ds.label_column else "none"),
                 "default_plan": default_config(ds.df, ds.label_column).to_dict(),

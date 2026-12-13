@@ -233,7 +233,7 @@ pip install -e ".[mcp]"
 
 | Tool | Purpose |
 |------|---------|
-| `load_dataset` | CSV below the data directory, or a generator (incl. `messy=True`) -> `dataset_id`, profile |
+| `load_dataset` | CSV below the data directory, a generator (incl. `messy=True`) or a built-in example (`iris`, `wine`, `breast_cancer`) -> `dataset_id`, profile |
 | `profile_dataset` | column kinds, missing/distinct values, tiny sample, default plan |
 | `preprocess` | explicit plan (column overrides + ordered steps) -> `pipeline_id`, report per step |
 | `explain_meta_learning` | predicted CVI, nearest meta-datasets, out-of-distribution flag per stage |
@@ -243,6 +243,11 @@ pip install -e ".[mcp]"
 
 The resource `ml2dac://guide` and the prompt `analyse_dataset` describe the workflow and its
 pitfalls (CVI scores are only comparable within a stage, out-of-distribution data, ...).
+
+`python examples/mcp_walkthrough.py` plays an agent session (scripted tool calls through a real
+MCP client, no LLM) on two real-world datasets: wine without vs. with scaling, and
+breast_cancer (WDBC), where the predicted CVI does not react to scaling but a different CVI
+would have been better.
 
 **Claude Code**
 

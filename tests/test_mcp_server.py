@@ -224,3 +224,34 @@ def test_mcp_round_trip(svc) -> None:
 
     asyncio.run(session())
     assert "CVI scores are only comparable within a stage" in GUIDE
+
+
+# -- examples and walkthrough ----------------------------------------------------------------
+def test_example_datasets_have_ground_truth(svc) -> None:
+    loaded = svc.load_dataset(example="wine")
+    assert loaded["n_rows"] == 178 and loaded["n_columns"] == 13
+    assert loaded["ground_truth"].startswith("known labels")
+    assert "UCI" in loaded["description"]
+    with pytest.raises(ValueError, match="Unknown example"):
+        svc.load_dataset(example="titanic")
+    with pytest.raises(ValueError, match="either"):
+        svc.load_dataset(example="wine", generator="blobs")
+
+
+def test_walkthrough_runs_through_mcp(svc) -> None:
+    """Shortened version of examples/mcp_walkthrough.py (few trials, numbers not asserted)."""
+    pytest.importorskip("mcp")
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "examples" / "mcp_walkthrough.py"
+    spec = importlib.util.spec_from_file_location("mcp_walkthrough", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    lines: list[str] = []
+    results = asyncio.run(module.walkthrough(n_trials=10, out=lines.append, service=svc))
+    assert set(results["A"]) == {"raw", "standard"}
+    assert results["B"]["raw_predicted"] == results["B"]["standard_predicted"]  # scaling-blind
+    assert all(-1 <= v <= 1 for v in results["A"].values())
+    assert any(line.startswith("-> explain_meta_learning") for line in lines)
+    assert results["settings"]["n_trials"] == 10

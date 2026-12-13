@@ -48,12 +48,15 @@ def create_server(service: ML2DACService | None = None) -> MCPServer:
         seed: int = 0,
         messy: bool = False,
         label_column: str | None = None,
+        example: str | None = None,
     ) -> dict[str, Any]:
-        """Load a CSV file (path relative to the allowed data directory) or generate a
+        """Load exactly one of: a CSV file (path relative to the allowed data directory), a
         synthetic dataset (generator: blobs, anisotropic, varied_variance, moons, circles,
         classification; messy=True injects missing values, outliers, mixed units and
-        categorical/ID columns). label_column marks a ground-truth column of a CSV (used only
-        for ARI). Returns a dataset_id, the column profile and the default (empty) plan."""
+        categorical/ID columns) or a built-in real-world example (example: iris, wine,
+        breast_cancer; class labels serve as ground truth). label_column marks a ground-truth
+        column of a CSV (used only for ARI). Returns a dataset_id, the column profile and the
+        default (empty) plan."""
         return _call(
             svc.load_dataset,
             path,
@@ -65,6 +68,7 @@ def create_server(service: ML2DACService | None = None) -> MCPServer:
             seed,
             messy,
             label_column,
+            example,
         )
 
     @server.tool()
