@@ -1,0 +1,93 @@
+name: Paper experiments
+
+# Manually triggered: runs the paper grid (pipelines x guard x CVIs x seeds) on every
+# real-world dataset in parallel and aggregates tables, tests and figures as artifacts.
+on:
+  workflow_dispatch:
+    inputs:
+      seeds:
+        description: "Comma-separated seeds"
+        default: "0,1,2,3,4"
+      n_trials:
+        description: "Optimizer trials per run"
+        default: "30"
+      datasets:
+        description: "Comma-separated dataset names (empty = all in real_world_data/)"
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  datasets:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: list
+        env:
+          SELECTED: ${{ inputs.datasets }}
+        run: |
+          if [ -n "$SELECTED" ]; then
+            names=$(echo "$SELECTED" | tr ',' '\n')
+          else
+            names=$(ls real_world_data/*.csv | xargs -n1 basename | sed 's/\.csv$//')
+          fi
+          echo "list=$(echo "$names" | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
+
+  run:
+    needs: datasets
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        dataset: ${{ fromJson(needs.datasets.outputs.list) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e .
+      - name: Run grid
+        env:
+          DATASET: ${{ matrix.dataset }}
+          SEEDS: ${{ inputs.seeds }}
+          N_TRIALS: ${{ inputs.n_trials }}
+        run: |
+          python -m ml2dac.experiments.real_world \
+            --data "real_world_data/${DATASET}.csv" --out results \
+            --seeds "$SEEDS" --n-trials "$N_TRIALS"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: results-${{ matrix.dataset }}
+          path: results/*.jsonl
+
+  summary:
+    needs: run
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e ".[paper]"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: results-*
+          path: results
+          merge-multiple: true
+      - run: python -m ml2dac.experiments.summary --results results --out results/summary
+      - run: cat results/summary/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paper-results
+          path: results/

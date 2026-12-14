@@ -28,6 +28,9 @@ ui = [
 mcp = [
     "mcp>=2.3.0",
 ]
+paper = [
+    "matplotlib>=3.8.0",
+]
 smac = [
     "smac>=2.2.0",
     "ConfigSpace>=1.0.0",
