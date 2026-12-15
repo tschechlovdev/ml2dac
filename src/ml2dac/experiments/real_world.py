@@ -72,6 +72,7 @@ class Row:
     out_of_distribution: bool
     nn_distance: float
     seconds: float
+    mkr: str = "default"
 
 
 def load_labelled_csv(
@@ -109,6 +110,7 @@ def run_dataset(
     n_trials: int = 30,
     n_warmstarts: int = 5,
     max_clusters: int = 12,
+    mkr_name: str = "default",
 ) -> Iterator[Row]:
     """Yield one :class:`Row` per run (see module docstring)."""
     true_k = int(len(np.unique(y)))
@@ -128,6 +130,7 @@ def run_dataset(
             "n_features": X.shape[1],
             "out_of_distribution": view.out_of_distribution,
             "nn_distance": float(view.neighbours[0][1]),
+            "mkr": mkr_name,
         }
         for seed in seeds:
             start = time.perf_counter()
@@ -174,6 +177,7 @@ def main(argv: list[str] | None = None) -> Path:
     parser.add_argument("--n-trials", type=int, default=30)
     parser.add_argument("--max-rows", type=int, default=500)
     parser.add_argument("--pipelines", default=",".join(PIPELINES))
+    parser.add_argument("--mkr", type=Path, help="MKR file (default: the shipped default MKR)")
     args = parser.parse_args(argv)
 
     warnings.filterwarnings("ignore")
@@ -186,12 +190,13 @@ def main(argv: list[str] | None = None) -> Path:
     features, y = load_labelled_csv(args.data, args.max_rows)
     args.out.mkdir(parents=True, exist_ok=True)
     out = args.out / f"{args.data.stem}.jsonl"
-    mkr = MetaKnowledgeRepository.default()
+    mkr = MetaKnowledgeRepository.load(args.mkr) if args.mkr else MetaKnowledgeRepository.default()
     with out.open("w") as fh:
         for row in run_dataset(
             args.data.stem, features, y, mkr,
             seeds=[int(s) for s in args.seeds.split(",")],
             pipelines=args.pipelines.split(","), n_trials=args.n_trials,
+            mkr_name=args.mkr.name.split(".")[0] if args.mkr else "default",
         ):  # fmt: skip
             fh.write(json.dumps(asdict(row)) + "\n")
             fh.flush()

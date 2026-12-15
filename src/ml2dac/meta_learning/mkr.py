@@ -184,6 +184,26 @@ class MetaKnowledgeRepository:
             data["feature_names"], records, data.get("extractor_params"), data.get("seed", 0)
         )
 
+    @classmethod
+    def merge(cls, parts: list[MetaKnowledgeRepository]) -> MetaKnowledgeRepository:
+        """Combine MKRs built in shards (same meta-features and extractor settings)."""
+        if not parts:
+            raise ValueError("Nothing to merge")
+        first = parts[0]
+        names: set[str] = set()
+        records: list[MetaDatasetRecord] = []
+        for part in parts:
+            if part.feature_names != first.feature_names:
+                raise ValueError("Cannot merge MKRs with different meta-features")
+            if part.extractor_params != first.extractor_params:
+                raise ValueError("Cannot merge MKRs with different extractor settings")
+            for record in part.records:
+                if record.name in names:
+                    raise ValueError(f"Duplicate meta-dataset {record.name!r}")
+                names.add(record.name)
+                records.append(record)
+        return cls(first.feature_names, records, first.extractor_params, first.seed)
+
     def save(self, path: str | Path) -> None:
         with gzip.open(Path(path), "wt", encoding="utf-8") as fh:
             json.dump(self.to_dict(), fh)

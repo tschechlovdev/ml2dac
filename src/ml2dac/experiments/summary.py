@@ -186,7 +186,8 @@ def write_summary(df: pd.DataFrame, out: Path) -> Path:
     seeds = sorted(int(s) for s in df.seed.unique())
     parts = [
         "# ML2DAC paper experiments",
-        f"{df.dataset.nunique()} datasets, seeds {seeds}, {len(df)} runs.",
+        f"{df.dataset.nunique()} datasets, seeds {seeds}, {len(df)} runs, "
+        f"MKR: {', '.join(sorted(df['mkr'].unique())) if 'mkr' in df else 'default'}.",
         "## Preprocessing (mean ARI)",
         to_markdown(preprocessing_table(df)),
         f"## Cluster-size guard ({last_pipeline(df)}, mean ARI per CVI)",

@@ -1,0 +1,119 @@
+name: Build MKR
+
+# Manually triggered: rebuilds a meta-knowledge repository in parallel shards (one job per
+# meta-dataset), merges them and pushes the result to a new branch `mkr/<source>-<run id>`,
+# from which a pull request can be opened. Nothing is pushed to `main`.
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: "Meta-datasets: paper (78 datasets of the SIGMOD '23 paper) or synthetic"
+        default: "paper"
+        type: choice
+        options: [paper, synthetic]
+      n_configs:
+        description: "Random configurations per meta-dataset"
+        default: "40"
+      max_clusters:
+        description: "Cap of the cluster-count range (paper search space: 200)"
+        default: "200"
+      out:
+        description: "Target file in the repository"
+        default: "src/ml2dac/data/paper_mkr.json.gz"
+
+permissions:
+  contents: read
+
+jobs:
+  names:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e .
+      - id: list
+        env:
+          SOURCE: ${{ inputs.source }}
+        run: echo "list=$(ml2dac-build-mkr --source "$SOURCE" --list)" >> "$GITHUB_OUTPUT"
+
+  shard:
+    needs: names
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        name: ${{ fromJson(needs.names.outputs.list) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e .
+      - id: key
+        env:
+          NAME: ${{ matrix.name }}
+        run: echo "key=$(echo "$NAME" | tr '=.' '__')" >> "$GITHUB_OUTPUT"
+      - name: Learn meta-dataset
+        env:
+          SOURCE: ${{ inputs.source }}
+          NAME: ${{ matrix.name }}
+          N_CONFIGS: ${{ inputs.n_configs }}
+          MAX_CLUSTERS: ${{ inputs.max_clusters }}
+          KEY: ${{ steps.key.outputs.key }}
+        run: |
+          ml2dac-build-mkr --source "$SOURCE" --names "$NAME" --n-configs "$N_CONFIGS" \
+            --max-clusters "$MAX_CLUSTERS" --out "shards/$KEY.json.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shard-${{ steps.key.outputs.key }}
+          path: shards/
+
+  merge:
+    needs: shard
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # push the result to a new branch (never to main)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e .
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: shard-*
+          path: shards
+          merge-multiple: true
+      - name: Merge shards
+        env:
+          OUT: ${{ inputs.out }}
+        run: ml2dac-build-mkr --merge shards/*.json.gz --out "$OUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mkr
+          path: ${{ inputs.out }}
+      - name: Push to a new branch
+        env:
+          OUT: ${{ inputs.out }}
+          BRANCH: mkr/${{ inputs.source }}-${{ github.run_id }}
+          SOURCE: ${{ inputs.source }}
+          N_CONFIGS: ${{ inputs.n_configs }}
+          MAX_CLUSTERS: ${{ inputs.max_clusters }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add "$OUT"
+          git commit -m "Build $SOURCE MKR (n_configs=$N_CONFIGS, max_clusters=$MAX_CLUSTERS, run ${{ github.run_id }})"
+          git push origin "$BRANCH"
