@@ -14,6 +14,9 @@ on:
       datasets:
         description: "Comma-separated dataset names (empty = all in real_world_data/)"
         default: ""
+      mkr:
+        description: "MKR file in the repository (empty = default MKR)"
+        default: ""
 
 permissions:
   contents: read
@@ -59,10 +62,11 @@ jobs:
           DATASET: ${{ matrix.dataset }}
           SEEDS: ${{ inputs.seeds }}
           N_TRIALS: ${{ inputs.n_trials }}
+          MKR: ${{ inputs.mkr }}
         run: |
           python -m ml2dac.experiments.real_world \
             --data "real_world_data/${DATASET}.csv" --out results \
-            --seeds "$SEEDS" --n-trials "$N_TRIALS"
+            --seeds "$SEEDS" --n-trials "$N_TRIALS" ${MKR:+--mkr "$MKR"}
       - uses: actions/upload-artifact@v4
         with:
           name: results-${{ matrix.dataset }}

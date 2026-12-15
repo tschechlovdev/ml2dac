@@ -25,9 +25,9 @@ from ml2dac.utils import normalize
 MetaDataset = tuple[str, np.ndarray, np.ndarray]  # (name, X, ground-truth labels)
 
 
-def default_max_clusters(n_samples: int) -> int:
+def default_max_clusters(n_samples: int, cap: int = 20) -> int:
     """Upper bound of the cluster-count search range for a dataset of ``n_samples``."""
-    return int(min(20, max(2, n_samples // 10)))
+    return int(min(cap, max(2, n_samples // 10)))
 
 
 @dataclass
@@ -40,6 +40,8 @@ class LearningPhase:
         Random configurations evaluated per meta-dataset.
     top_k:
         Number of warmstart configurations stored per (dataset, CVI).
+    max_clusters:
+        Cap of the cluster-count range sampled per meta-dataset (also limited to n/10).
     """
 
     extractor: MetaFeatureExtractor | None = None
@@ -49,6 +51,7 @@ class LearningPhase:
     top_k: int = 3
     seed: int = 0
     n_jobs: int = 1
+    max_clusters: int = 20
 
     def learn_dataset(
         self, name: str, X: np.ndarray, y: np.ndarray, seed: int
@@ -57,7 +60,7 @@ class LearningPhase:
         handler = CVIHandler()
         cvis = list(self.cvis or handler.internal_names)
         Xn = normalize(X)
-        space = SearchSpace(default_max_clusters(len(Xn)), self.algorithms)
+        space = SearchSpace(default_max_clusters(len(Xn), self.max_clusters), self.algorithms)
         rng = np.random.default_rng(seed)
 
         configs, scores, aris = [], {c: [] for c in cvis}, []
@@ -103,12 +106,22 @@ class LearningPhase:
             },
         )
 
-    def build(self, datasets: Iterable[MetaDataset]) -> MetaKnowledgeRepository:
+    def build(
+        self, datasets: Iterable[MetaDataset], indices: Sequence[int] | None = None
+    ) -> MetaKnowledgeRepository:
+        """Learn all ``datasets``. Dataset ``i`` uses seed ``seed + indices[i]``.
+
+        ``indices`` (default ``0..n-1``) are the positions in the full list of meta-datasets,
+        so that a shard built on its own gives the same records as a full build.
+        """
         extractor = self.extractor or MetaFeatureExtractor()
         items = list(datasets)
+        indices = list(range(len(items))) if indices is None else list(indices)
+        if len(indices) != len(items):
+            raise ValueError("indices must have one entry per dataset")
         records = Parallel(n_jobs=self.n_jobs)(
             delayed(self.learn_dataset)(name, X, y, self.seed + i)
-            for i, (name, X, y) in enumerate(items)
+            for i, (name, X, y) in zip(indices, items, strict=True)
         )
         return MetaKnowledgeRepository(
             extractor.feature_names, list(records), extractor.get_params(), seed=self.seed

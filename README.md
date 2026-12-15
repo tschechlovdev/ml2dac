@@ -198,6 +198,26 @@ model = ML2DAC(MetaKnowledgeRepository.load("my_mkr.json.gz"))
 
 The default MKR can be rebuilt with `ml2dac-build-mkr --n-datasets 150 --n-configs 40`.
 
+### The paper's meta-knowledge
+
+The default MKR is small (150 synthetic datasets with 150-400 points, 2-8 features and 2-8
+clusters) so that it ships with the package and builds quickly. The SIGMOD '23 paper used 78
+larger synthetic datasets (gaussian and varied blobs with k, d in {10, 30, 50}; circles and
+moons with noise in {0, 0.01, 0.05, 0.1}; n in {1000, 5000, 10000}).
+`ml2dac.meta_learning.paper_datasets` regenerates them with the paper's generator settings and
+seed, and the learning phase of this library turns them into an MKR:
+
+```bash
+ml2dac-build-mkr --source paper --list                     # the 78 dataset names
+ml2dac-build-mkr --source paper --max-clusters 200 --out paper_mkr.json.gz
+```
+
+Building all 78 datasets takes hours on a laptop. The manually triggered workflow **Build MKR**
+([`.github/workflows/build-mkr.yml`](.github/workflows/build-mkr.yml)) learns one dataset per
+job, merges the shards and pushes the result to a new branch `mkr/<source>-<run id>` for a
+pull request. Meta-features, learning procedure and optimizer are those of this library, so the
+result is the paper's *meta-datasets*, not a bit-exact copy of the paper's MKR.
+
 ## Streamlit UI
 
 ```bash

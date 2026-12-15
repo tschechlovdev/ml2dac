@@ -80,3 +80,14 @@ def test_summary(results, tmp_path):
 def test_summary_without_results(tmp_path):
     with pytest.raises(ValueError):
         summary.load(tmp_path)
+
+
+def test_custom_mkr(labelled_csv, tmp_path):
+    custom = tmp_path / "small_mkr.json.gz"
+    MetaKnowledgeRepository.default().save(custom)
+    out = real_world.main(
+        ["--data", str(labelled_csv), "--out", str(tmp_path), "--seeds", "0",
+         "--n-trials", "3", "--pipelines", "raw", "--mkr", str(custom)]
+    )  # fmt: skip
+    rows = [json.loads(line) for line in out.read_text().splitlines()]
+    assert {row["mkr"] for row in rows} == {"small_mkr"}
