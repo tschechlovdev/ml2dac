@@ -82,3 +82,17 @@ def test_cli_list_shard_and_merge(tmp_path, capsys):
 def test_cli_merge_needs_out(tmp_path):
     with pytest.raises(SystemExit):
         main(["--merge", str(tmp_path / "a.json.gz")])
+
+
+def test_cli_cvi_max_samples_default_is_all_points(monkeypatch, tmp_path):
+    seen = {}
+
+    def fake_build(*args):
+        seen["cvi_max_samples"] = args[-1]
+        return build_mkr("synthetic", n_datasets=2, n_configs=4)
+
+    monkeypatch.setattr("ml2dac.meta_learning.build_default_mkr.build_mkr", fake_build)
+    main(["--n-datasets", "2", "--out", str(tmp_path / "a.json.gz")])
+    assert seen["cvi_max_samples"] is None
+    main(["--n-datasets", "2", "--cvi-max-samples", "300", "--out", str(tmp_path / "b.json.gz")])
+    assert seen["cvi_max_samples"] == 300

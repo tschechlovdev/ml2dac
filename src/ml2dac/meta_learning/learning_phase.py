@@ -42,6 +42,9 @@ class LearningPhase:
         Number of warmstart configurations stored per (dataset, CVI).
     max_clusters:
         Cap of the cluster-count range sampled per meta-dataset (also limited to n/10).
+    cvi_max_samples:
+        Subsample size for Dunn, COP and DBCV; ``None`` (default) uses all points, as in the
+        paper. Set a number to bound memory on very large meta-datasets.
     """
 
     extractor: MetaFeatureExtractor | None = None
@@ -52,12 +55,13 @@ class LearningPhase:
     seed: int = 0
     n_jobs: int = 1
     max_clusters: int = 20
+    cvi_max_samples: int | None = None
 
     def learn_dataset(
         self, name: str, X: np.ndarray, y: np.ndarray, seed: int
     ) -> MetaDatasetRecord:
         extractor = self.extractor or MetaFeatureExtractor()
-        handler = CVIHandler()
+        handler = CVIHandler(max_pairwise_samples=self.cvi_max_samples)
         cvis = list(self.cvis or handler.internal_names)
         Xn = normalize(X)
         space = SearchSpace(default_max_clusters(len(Xn), self.max_clusters), self.algorithms)

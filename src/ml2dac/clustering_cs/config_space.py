@@ -36,6 +36,9 @@ Config = dict[str, Any]
 
 #: Affinity propagation is O(n^2) in memory; larger datasets make the configuration invalid.
 MAX_AFFINITY_SAMPLES = 3000
+#: Agglomerative clustering stores ``n (n - 1) / 2`` distances (1.6 GB at 20,000 points);
+#: larger datasets make the configuration invalid instead of running out of memory.
+MAX_AGGLOMERATIVE_SAMPLES = 20000
 
 
 @dataclass(frozen=True)
@@ -103,6 +106,8 @@ def _gmm(p: Config, X: np.ndarray, seed: int) -> np.ndarray:
 
 
 def _agglomerative(p: Config, X: np.ndarray, seed: int) -> np.ndarray:
+    if X.shape[0] > MAX_AGGLOMERATIVE_SAMPLES:
+        raise ValueError("Agglomerative clustering needs n^2 / 2 distances; dataset too large")
     return AgglomerativeClustering(n_clusters=p["n_clusters"], linkage=p["linkage"]).fit_predict(X)
 
 
