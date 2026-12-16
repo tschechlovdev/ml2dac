@@ -91,3 +91,40 @@ def test_custom_mkr(labelled_csv, tmp_path):
     )  # fmt: skip
     rows = [json.loads(line) for line in out.read_text().splitlines()]
     assert {row["mkr"] for row in rows} == {"small_mkr"}
+
+
+def test_paper_preset(labelled_csv, tmp_path, monkeypatch):
+    seen = {}
+    original = real_world.run_dataset
+
+    def spy(*args, **kwargs):
+        seen.update(kwargs)
+        kwargs.update(n_trials=4, seeds=[0])  # keep the test fast
+        yield from original(*args, **kwargs)
+
+    monkeypatch.setattr(real_world, "run_dataset", spy)
+    out = real_world.main(
+        ["--data", str(labelled_csv), "--out", str(tmp_path), "--preset", "paper"]
+    )
+    assert (seen["n_trials"], seen["n_warmstarts"], seen["n_similar"]) == (100, 50, 1)
+    assert seen["limit_algorithms"] is True and seen["cvis"] == ["auto"]
+    assert seen["max_clusters"] is None and seen["pipelines"] == ["raw", "standard"]
+    assert seen["time_limit"] == 900
+    rows = [json.loads(line) for line in out.read_text().splitlines()]
+    runs = [r for r in rows if r["cvi"] != "oracle_kmeans"]
+    assert all(r["is_predicted"] for r in runs)
+    assert {r["guard"] for r in runs} == {True, False}
+    # the summary copes with a single (predicted) CVI per run
+    text = summary.write_summary(summary.load(tmp_path), tmp_path / "s").read_text()
+    assert "ML2DAC median" in text and "Per dataset" in text
+    assert "Predicted vs. best" not in text
+
+
+def test_limit_algorithms(labelled_csv):
+    features, y = real_world.load_labelled_csv(labelled_csv)
+    from ml2dac.meta_learning import ML2DAC
+
+    X = features.fillna(0).to_numpy()
+    result = ML2DAC(seed=0).fit(X, n_trials=8, n_warmstarts=3, n_similar=1, limit_algorithms=True)
+    allowed = {w["algorithm"] for w in result.warmstarts}
+    assert allowed and {t.config["algorithm"] for t in result.optimization.trials} <= allowed

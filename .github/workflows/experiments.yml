@@ -17,6 +17,11 @@ on:
       mkr:
         description: "MKR file in the repository (empty = default MKR)"
         default: ""
+      preset:
+        description: "demo: full CVI grid, 500 rows; paper: SIGMOD '23 application settings"
+        default: "demo"
+        type: choice
+        options: [demo, paper]
 
 permissions:
   contents: read
@@ -42,7 +47,7 @@ jobs:
   run:
     needs: datasets
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 360
     strategy:
       fail-fast: false
       matrix:
@@ -63,10 +68,11 @@ jobs:
           SEEDS: ${{ inputs.seeds }}
           N_TRIALS: ${{ inputs.n_trials }}
           MKR: ${{ inputs.mkr }}
+          PRESET: ${{ inputs.preset }}
         run: |
           python -m ml2dac.experiments.real_world \
             --data "real_world_data/${DATASET}.csv" --out results \
-            --seeds "$SEEDS" --n-trials "$N_TRIALS" ${MKR:+--mkr "$MKR"}
+            --seeds "$SEEDS" --n-trials "$N_TRIALS" --preset "$PRESET" ${MKR:+--mkr "$MKR"}
       - uses: actions/upload-artifact@v4
         with:
           name: results-${{ matrix.dataset }}
