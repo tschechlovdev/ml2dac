@@ -5,7 +5,12 @@ from __future__ import annotations
 import numpy as np
 
 from ml2dac.cvis.external import EXTERNAL_CVIS
-from ml2dac.cvis.internal import CVI_DIRECTION, INTERNAL_CVIS
+from ml2dac.cvis.internal import (
+    CVI_DIRECTION,
+    INTERNAL_CVIS,
+    MAX_PAIRWISE_SAMPLES,
+    pairwise_sample_limit,
+)
 
 
 class CVIHandler:
@@ -13,7 +18,13 @@ class CVIHandler:
 
     ``score`` multiplies the raw value of "lower is better" indices (Davies-Bouldin, COP) by
     ``-1`` so that an optimizer can always maximise.
+
+    ``max_pairwise_samples`` is the subsample size for Dunn, COP and DBCV on large datasets
+    (``None``: always use all points, e.g. in the learning phase).
     """
+
+    def __init__(self, max_pairwise_samples: int | None = MAX_PAIRWISE_SAMPLES) -> None:
+        self.max_pairwise_samples = max_pairwise_samples
 
     internal_names: tuple[str, ...] = tuple(INTERNAL_CVIS)
     external_names: tuple[str, ...] = tuple(EXTERNAL_CVIS)
@@ -22,7 +33,8 @@ class CVIHandler:
         """Raw (unsigned) value of an internal CVI."""
         if name not in INTERNAL_CVIS:
             raise ValueError(f"Unknown internal CVI '{name}'. Choose from {self.internal_names}.")
-        return INTERNAL_CVIS[name](X, labels)
+        with pairwise_sample_limit(self.max_pairwise_samples):
+            return INTERNAL_CVIS[name](X, labels)
 
     def score(self, name: str, X: np.ndarray, labels: np.ndarray) -> float:
         """Direction-normalised internal CVI (larger is always better); ``nan`` if invalid."""

@@ -218,6 +218,17 @@ job, merges the shards and pushes the result to a new branch `mkr/<source>-<run 
 pull request. Meta-features, learning procedure and optimizer are those of this library, so the
 result is the paper's *meta-datasets*, not a bit-exact copy of the paper's MKR.
 
+Dunn, COP and DBCV need all pairwise distances. In the UI and the application phase they are
+computed on a fixed subsample of 5,000 points for larger datasets, to protect against large
+uploads (`MAX_PAIRWISE_SAMPLES` in `ml2dac.cvis.internal`). The learning phase uses all points
+by default, as in the paper (`ml2dac-build-mkr --cvi-max-samples N` sets a limit). For the
+largest paper meta-dataset (n = 10,000, d = 50) this needs at most about 2 GB per process.
+Agglomerative clustering is skipped above 20,000 points (`MAX_AGGLOMERATIVE_SAMPLES`) instead of
+running out of memory.
+
+To rebuild only some meta-datasets, run the workflow with `name_filter` (e.g. `n=10000`) and
+`reuse_run` (the id of an earlier run); all other shards are taken from that run.
+
 One more difference matters for the large datasets: to keep memory bounded, Dunn, COP and DBCV
 are computed on a fixed random subsample of 5,000 points (seed 0) when a dataset is larger,
 and silhouette on at most 10,000 points (`MAX_PAIRWISE_SAMPLES` and `MAX_SILHOUETTE_SAMPLES`

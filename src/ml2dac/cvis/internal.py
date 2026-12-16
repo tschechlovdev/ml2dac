@@ -9,25 +9,44 @@ as many clusters as samples, non-finite values, or a numerical failure) instead 
 from __future__ import annotations
 
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 import numpy as np
 from sklearn import metrics
 from sklearn.metrics import pairwise_distances
 
 NOISE_LABEL = -1
-#: Indices that need an ``n x n`` distance matrix are evaluated on a fixed random subsample
-#: above this size to keep memory (``8 n^2`` bytes) bounded.
+#: Indices that need an ``n x n`` distance matrix (Dunn, COP, DBCV) are evaluated on a fixed
+#: random subsample above this size to keep memory (``8 n^2`` bytes) bounded. This protects
+#: the UI and the application phase against large uploads; the learning phase can lift it
+#: with :func:`pairwise_sample_limit`.
 MAX_PAIRWISE_SAMPLES = 5000
 #: Silhouette is computed on a random subsample above this size (runtime is quadratic).
 MAX_SILHOUETTE_SAMPLES = 10000
 
+_DEFAULT = object()
+_pairwise_limit: ContextVar[object] = ContextVar("pairwise_limit", default=_DEFAULT)
+
+
+@contextmanager
+def pairwise_sample_limit(limit: int | None) -> Iterator[None]:
+    """Temporarily set the subsample size of pairwise CVIs (``None``: use all points)."""
+    token = _pairwise_limit.set(limit)
+    try:
+        yield
+    finally:
+        _pairwise_limit.reset(token)
+
 
 def _subsample(X: np.ndarray, labels: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Deterministic random subsample of at most ``MAX_PAIRWISE_SAMPLES`` points."""
-    if X.shape[0] <= MAX_PAIRWISE_SAMPLES:
+    limit = _pairwise_limit.get()
+    limit = MAX_PAIRWISE_SAMPLES if limit is _DEFAULT else limit
+    if limit is None or X.shape[0] <= limit:
         return X, labels
-    idx = np.random.default_rng(0).choice(X.shape[0], MAX_PAIRWISE_SAMPLES, replace=False)
+    idx = np.random.default_rng(0).choice(X.shape[0], limit, replace=False)
     _, labels = np.unique(labels[idx], return_inverse=True)
     return X[idx], labels
 
@@ -64,7 +83,13 @@ def _safe(
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 value = float(func(*prepared))
-        except (ValueError, FloatingPointError, np.linalg.LinAlgError, ZeroDivisionError):
+        except (
+            ValueError,
+            FloatingPointError,
+            np.linalg.LinAlgError,
+            ZeroDivisionError,
+            MemoryError,
+        ):
             return float("nan")
         return value if np.isfinite(value) else float("nan")
 

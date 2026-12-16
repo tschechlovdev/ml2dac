@@ -70,6 +70,7 @@ def build_mkr(
     seed: int = 0,
     n_jobs: int = 1,
     max_clusters: int = 20,
+    cvi_max_samples: int | None = None,
 ) -> MetaKnowledgeRepository:
     """Build an MKR from ``source`` (``synthetic`` or ``paper``), optionally only ``names``."""
     if source not in ("synthetic", "paper"):
@@ -83,7 +84,10 @@ def build_mkr(
     else:
         datasets = [d for d in synthetic_meta_datasets(n_datasets, seed) if d[0] in set(names)]
     position = {name: i for i, name in enumerate(all_names)}
-    phase = LearningPhase(n_configs=n_configs, seed=seed, n_jobs=n_jobs, max_clusters=max_clusters)
+    phase = LearningPhase(
+        n_configs=n_configs, seed=seed, n_jobs=n_jobs, max_clusters=max_clusters,
+        cvi_max_samples=cvi_max_samples,
+    )  # fmt: skip
     return phase.build(datasets, indices=[position[d[0]] for d in datasets])
 
 
@@ -95,6 +99,10 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--n-jobs", type=int, default=1)
     parser.add_argument("--max-clusters", type=int, default=20)
+    parser.add_argument(
+        "--cvi-max-samples", type=int, default=0,
+        help="subsample size for Dunn/COP/DBCV (0 = all points, as in the paper)",
+    )  # fmt: skip
     parser.add_argument("--names", help="comma-separated subset of meta-datasets (a shard)")
     parser.add_argument("--list", action="store_true", help="print dataset names as JSON")
     parser.add_argument("--merge", nargs="+", type=Path, help="MKR shards to combine")
@@ -117,7 +125,7 @@ def main(argv: list[str] | None = None) -> None:
         names = args.names.split(",") if args.names else None
         mkr = build_mkr(
             args.source, names, args.n_datasets, args.n_configs, args.seed, args.n_jobs,
-            args.max_clusters,
+            args.max_clusters, args.cvi_max_samples or None,
         )  # fmt: skip
     out.parent.mkdir(parents=True, exist_ok=True)
     mkr.save(out)

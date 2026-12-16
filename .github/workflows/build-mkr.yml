@@ -17,6 +17,15 @@ on:
       max_clusters:
         description: "Cap of the cluster-count range (paper search space: 200)"
         default: "200"
+      cvi_max_samples:
+        description: "Subsample size for Dunn/COP/DBCV (0 = all points, as in the paper)"
+        default: "0"
+      name_filter:
+        description: "Only rebuild meta-datasets whose name contains this text (empty = all)"
+        default: ""
+      reuse_run:
+        description: "Run id whose shards are reused for all meta-datasets not rebuilt here"
+        default: ""
       out:
         description: "Target file in the repository"
         default: "src/ml2dac/data/paper_mkr.json.gz"
@@ -40,7 +49,13 @@ jobs:
       - id: list
         env:
           SOURCE: ${{ inputs.source }}
-        run: echo "list=$(ml2dac-build-mkr --source "$SOURCE" --list)" >> "$GITHUB_OUTPUT"
+          FILTER: ${{ inputs.name_filter }}
+        run: |
+          names=$(ml2dac-build-mkr --source "$SOURCE" --list)
+          if [ -n "$FILTER" ]; then
+            names=$(echo "$names" | jq -c --arg f "$FILTER" 'map(select(contains($f)))')
+          fi
+          echo "list=$names" >> "$GITHUB_OUTPUT"
 
   shard:
     needs: names
@@ -68,10 +83,12 @@ jobs:
           NAME: ${{ matrix.name }}
           N_CONFIGS: ${{ inputs.n_configs }}
           MAX_CLUSTERS: ${{ inputs.max_clusters }}
+          CVI_MAX_SAMPLES: ${{ inputs.cvi_max_samples }}
           KEY: ${{ steps.key.outputs.key }}
         run: |
           ml2dac-build-mkr --source "$SOURCE" --names "$NAME" --n-configs "$N_CONFIGS" \
-            --max-clusters "$MAX_CLUSTERS" --out "shards/$KEY.json.gz"
+            --max-clusters "$MAX_CLUSTERS" --cvi-max-samples "$CVI_MAX_SAMPLES" \
+            --out "shards/$KEY.json.gz"
       - uses: actions/upload-artifact@v4
         with:
           name: shard-${{ steps.key.outputs.key }}
@@ -82,6 +99,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write  # push the result to a new branch (never to main)
+      actions: read  # download shards of an earlier run (reuse_run)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -95,6 +113,19 @@ jobs:
           pattern: shard-*
           path: shards
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        if: inputs.reuse_run != ''
+        with:
+          pattern: shard-*
+          path: reused
+          merge-multiple: true
+          run-id: ${{ inputs.reuse_run }}
+          github-token: ${{ github.token }}
+      - name: Add reused shards (shards built in this run take precedence)
+        if: inputs.reuse_run != ''
+        run: |
+          cp -n reused/*.json.gz shards/
+          echo "reused: $(ls reused | wc -l) available, total shards: $(ls shards | wc -l)"
       - name: Merge shards
         env:
           OUT: ${{ inputs.out }}
@@ -110,10 +141,13 @@ jobs:
           SOURCE: ${{ inputs.source }}
           N_CONFIGS: ${{ inputs.n_configs }}
           MAX_CLUSTERS: ${{ inputs.max_clusters }}
+          CVI_MAX_SAMPLES: ${{ inputs.cvi_max_samples }}
+          FILTER: ${{ inputs.name_filter }}
+          REUSE: ${{ inputs.reuse_run }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "$BRANCH"
           git add "$OUT"
-          git commit -m "Build $SOURCE MKR (n_configs=$N_CONFIGS, max_clusters=$MAX_CLUSTERS, run ${{ github.run_id }})"
+          git commit -m "Build $SOURCE MKR (n_configs=$N_CONFIGS, max_clusters=$MAX_CLUSTERS, cvi_max_samples=$CVI_MAX_SAMPLES, rebuilt='$FILTER', reused run '$REUSE', run ${{ github.run_id }})"
           git push origin "$BRANCH"
