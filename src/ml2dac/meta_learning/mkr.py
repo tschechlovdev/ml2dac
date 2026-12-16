@@ -184,6 +184,32 @@ class MetaKnowledgeRepository:
             data["feature_names"], records, data.get("extractor_params"), data.get("seed", 0)
         )
 
+    def with_meta_features(
+        self, extractor, datasets: dict[str, np.ndarray]
+    ) -> MetaKnowledgeRepository:
+        """Same learned knowledge (best CVI, correlations, warmstarts), new meta-features.
+
+        The learning results do not depend on the meta-features, so swapping the extractor
+        only needs the meta-datasets (``name -> X``), not a new learning phase. ``X`` is
+        standardised first, as in the learning phase.
+        """
+        from ml2dac.utils import normalize
+
+        missing = {r.name for r in self.records} - set(datasets)
+        if missing:
+            raise ValueError(f"Missing meta-datasets: {sorted(missing)[:5]}")
+        records = [
+            MetaDatasetRecord(
+                r.name,
+                [float(v) for v in extractor.extract_vector(normalize(datasets[r.name]))],
+                r.best_cvi,
+                r.warmstarts,
+                dict(r.cvi_ari_correlation),
+            )
+            for r in self.records
+        ]
+        return type(self)(extractor.feature_names, records, extractor.get_params(), self.seed)
+
     @classmethod
     def merge(cls, parts: list[MetaKnowledgeRepository]) -> MetaKnowledgeRepository:
         """Combine MKRs built in shards (same meta-features and extractor settings)."""

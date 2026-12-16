@@ -1,14 +1,20 @@
 """Meta-feature extraction for unlabeled datasets (incl. the Hopkins statistic).
 
-A fixed set of 22 inexpensive, label-free meta-features is always computed natively with
-NumPy/SciPy/scikit-learn. Optionally (``use_pymfe=True``) additional statistical
-meta-features from `pymfe` are appended; extraction problems in `pymfe` never abort the run
-(missing values become ``nan``).
+By default, a fixed set of 22 inexpensive, label-free meta-features is computed natively with
+NumPy/SciPy/scikit-learn. Optionally (``use_pymfe=True``) five statistical meta-features from
+`pymfe` are appended; extraction problems in `pymfe` never abort the run (missing values
+become ``nan``).
+
+``pymfe_groups`` adds *all* label-free meta-features of whole pymfe groups with pymfe's default
+summaries, as in the SIGMOD '23 paper (which used e.g. ``statistical`` + ``general``); missing
+values become 0 like in the paper. :data:`PAPER_EXTRACTOR_PARAMS` reproduces that setting:
+pymfe groups only, computed on min-max scaled data.
 """
 
 from __future__ import annotations
 
 import warnings
+from functools import lru_cache
 
 import numpy as np
 from scipy import stats
@@ -42,6 +48,32 @@ NATIVE_FEATURE_NAMES: tuple[str, ...] = (
 
 _PYMFE_FEATURES = ["kurtosis", "skewness", "sparsity", "nr_norm", "cor"]
 _PYMFE_SUMMARY = ["mean", "sd"]
+
+#: Meta-features of the paper's real-world experiment: pymfe ``statistical`` + ``general``.
+PAPER_EXTRACTOR_PARAMS: dict = {
+    "native": False,
+    "pymfe_groups": ["statistical", "general"],
+    "minmax": True,
+}
+
+
+def _run_pymfe(X: np.ndarray, groups: tuple[str, ...], seed: int) -> tuple[list[str], list]:
+    from pymfe.mfe import MFE
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        mfe = MFE(groups=list(groups), random_state=seed)
+        mfe.fit(X)
+        names, values = mfe.extract()
+    return list(names), list(values)
+
+
+@lru_cache(maxsize=8)
+def pymfe_group_names(groups: tuple[str, ...]) -> tuple[str, ...]:
+    """Names of the label-free meta-features of ``groups`` (independent of the data)."""
+    X = np.random.default_rng(0).normal(size=(50, 3))
+    names, _ = _run_pymfe(X, groups, 0)
+    return tuple(f"pymfe.{name}" for name in names)
 
 
 def hopkins_statistic(
@@ -82,20 +114,46 @@ def _feature_entropy(X: np.ndarray, bins: int = 10) -> np.ndarray:
 class MetaFeatureExtractor:
     """Compute a fixed-length meta-feature vector for a dataset."""
 
-    def __init__(self, use_pymfe: bool = False, max_instances: int = 2000, seed: int = 0) -> None:
+    def __init__(
+        self,
+        use_pymfe: bool = False,
+        max_instances: int = 2000,
+        seed: int = 0,
+        native: bool = True,
+        pymfe_groups: list[str] | tuple[str, ...] | None = None,
+        minmax: bool = False,
+    ) -> None:
         self.use_pymfe = use_pymfe
         self.max_instances = max_instances
         self.seed = seed
+        self.native = native
+        self.pymfe_groups = tuple(pymfe_groups) if pymfe_groups else None
+        self.minmax = minmax
+        if not (native or use_pymfe or self.pymfe_groups):
+            raise ValueError("No meta-features selected")
 
     @property
     def feature_names(self) -> list[str]:
-        names = list(NATIVE_FEATURE_NAMES)
+        names = list(NATIVE_FEATURE_NAMES) if self.native else []
         if self.use_pymfe:
             names += [f"pymfe.{f}.{s}" for f in _PYMFE_FEATURES for s in _PYMFE_SUMMARY]
+        if self.pymfe_groups:
+            names += [n for n in pymfe_group_names(self.pymfe_groups) if n not in names]
         return names
 
     def get_params(self) -> dict:
-        return {"use_pymfe": self.use_pymfe, "max_instances": self.max_instances, "seed": self.seed}
+        params = {
+            "use_pymfe": self.use_pymfe,
+            "max_instances": self.max_instances,
+            "seed": self.seed,
+        }
+        if not self.native or self.pymfe_groups or self.minmax:  # keep old MKR files unchanged
+            params.update(
+                native=self.native,
+                pymfe_groups=list(self.pymfe_groups) if self.pymfe_groups else None,
+                minmax=self.minmax,
+            )
+        return params
 
     def extract(self, X: np.ndarray) -> dict[str, float]:
         """Return ``{name: value}`` for dataset ``X`` (rows are instances)."""
@@ -108,9 +166,14 @@ class MetaFeatureExtractor:
         if n > self.max_instances:
             rng = np.random.default_rng(self.seed)
             X = X[rng.choice(n, self.max_instances, replace=False)]
-        values = self._native(X, n, d)
+        if self.minmax:
+            span = X.max(axis=0) - X.min(axis=0)
+            X = (X - X.min(axis=0)) / np.where(span > 0, span, 1.0)
+        values = self._native(X, n, d) if self.native else {}
         if self.use_pymfe:
             values.update(self._pymfe(X))
+        if self.pymfe_groups:
+            values.update(self._pymfe_groups(X))
         return values
 
     def extract_vector(self, X: np.ndarray) -> np.ndarray:
@@ -176,6 +239,20 @@ class MetaFeatureExtractor:
             }
 
     # -- pymfe ------------------------------------------------------------------------------
+    def _pymfe_groups(self, X: np.ndarray) -> dict[str, float]:
+        """All meta-features of ``pymfe_groups``; failures and missing values become 0."""
+        out = dict.fromkeys(pymfe_group_names(self.pymfe_groups), 0.0)
+        try:
+            names, values = _run_pymfe(X, self.pymfe_groups, self.seed)
+        except Exception:  # noqa: BLE001 - pymfe raises many exception types on edge cases
+            return out
+        for name, value in zip(names, values, strict=True):
+            key = f"pymfe.{name}"
+            if key in out:
+                value = float(value) if value is not None else float("nan")
+                out[key] = value if np.isfinite(value) else 0.0
+        return out
+
     def _pymfe(self, X: np.ndarray) -> dict[str, float]:
         out = {f"pymfe.{f}.{s}": float("nan") for f in _PYMFE_FEATURES for s in _PYMFE_SUMMARY}
         try:

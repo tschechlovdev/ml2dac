@@ -193,6 +193,22 @@ On GitHub, the manually triggered workflow **Paper experiments**
 dataset and uploads the JSON lines, `summary.md` (tables + Wilcoxon tests) and figures as
 artifacts.
 
+### Paper meta-features (pymfe)
+
+`ml2dac-build-mkr --meta-features paper` uses the meta-features of the paper's real-world
+experiment instead of the 22 native ones: all label-free features of the pymfe groups
+`statistical` and `general` (48 values, missing values set to 0), computed on min-max scaled
+data. Because the learned knowledge (best CVI, warmstarts) does not depend on the
+meta-features, `--reuse-learning` swaps them in an existing MKR without a new learning phase:
+
+```bash
+ml2dac-build-mkr --source paper --meta-features paper \
+  --reuse-learning src/ml2dac/data/paper_mkr.json.gz --out src/ml2dac/data/paper_mkr_pymfe.json.gz
+```
+
+`paper_mkr_pymfe.json.gz` is built with exactly this command. Applications pick up the
+extractor settings from the MKR file automatically.
+
 ### Building your own MKR (learning phase)
 
 ```python

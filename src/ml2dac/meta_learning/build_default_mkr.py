@@ -26,6 +26,10 @@ from ml2dac.meta_learning.learning_phase import (
     LearningPhase,
     MetaDataset,
 )
+from ml2dac.meta_learning.meta_feature_extractor import (
+    PAPER_EXTRACTOR_PARAMS,
+    MetaFeatureExtractor,
+)
 from ml2dac.meta_learning.mkr import DEFAULT_MKR_FILE, MetaKnowledgeRepository
 from ml2dac.meta_learning.paper_datasets import paper_dataset_names, paper_meta_datasets
 from ml2dac.ui.data_generator import GENERATORS, generate_dataset
@@ -67,6 +71,19 @@ def dataset_names(source: str, n_datasets: int = 60, seed: int = 0) -> list[str]
     return [name for name, _, _ in synthetic_meta_datasets(n_datasets, seed)]
 
 
+META_FEATURE_SETS = ("native", "paper")
+
+
+def make_extractor(meta_features: str = "native") -> MetaFeatureExtractor:
+    """``native``: the library's 22 meta-features; ``paper``: pymfe statistical + general on
+    min-max scaled data, as in the SIGMOD '23 real-world experiment."""
+    if meta_features == "native":
+        return MetaFeatureExtractor()
+    if meta_features == "paper":
+        return MetaFeatureExtractor(**PAPER_EXTRACTOR_PARAMS)
+    raise ValueError(f"meta_features must be one of {META_FEATURE_SETS}")
+
+
 def build_mkr(
     source: str = "synthetic",
     names: list[str] | None = None,
@@ -80,6 +97,7 @@ def build_mkr(
     optimizer: str = "optuna",
     warmstarts_by: str = "cvi",
     top_k: int = 3,
+    meta_features: str = "native",
 ) -> MetaKnowledgeRepository:
     """Build an MKR from ``source`` (``synthetic`` or ``paper``), optionally only ``names``."""
     if source not in ("synthetic", "paper"):
@@ -96,7 +114,7 @@ def build_mkr(
     phase = LearningPhase(
         n_configs=n_configs, seed=seed, n_jobs=n_jobs, max_clusters=max_clusters,
         cvi_max_samples=cvi_max_samples, strategy=strategy, optimizer=optimizer,
-        warmstarts_by=warmstarts_by, top_k=top_k,
+        warmstarts_by=warmstarts_by, top_k=top_k, extractor=make_extractor(meta_features),
     )  # fmt: skip
     return phase.build(datasets, indices=[position[d[0]] for d in datasets])
 
@@ -124,12 +142,20 @@ def main(argv: list[str] | None = None) -> None:
     )  # fmt: skip
     parser.add_argument("--top-k", type=int, default=3, help="warmstarts per meta-dataset")
     parser.add_argument(
+        "--meta-features", choices=META_FEATURE_SETS, default="native",
+        help="native (22 features) or paper (pymfe statistical + general, min-max scaled data)",
+    )  # fmt: skip
+    parser.add_argument(
         "--paper-settings", action="store_true",
         help="shortcut for --strategy optimize --warmstarts-by ari --n-configs 100 --top-k 50",
     )  # fmt: skip
     parser.add_argument("--names", help="comma-separated subset of meta-datasets (a shard)")
     parser.add_argument("--list", action="store_true", help="print dataset names as JSON")
     parser.add_argument("--merge", nargs="+", type=Path, help="MKR shards to combine")
+    parser.add_argument(
+        "--reuse-learning", type=Path,
+        help="keep best CVIs and warmstarts of this MKR, only extract --meta-features anew",
+    )  # fmt: skip
     parser.add_argument("--out", type=Path)
     args = parser.parse_args(argv)
 
@@ -137,11 +163,21 @@ def main(argv: list[str] | None = None) -> None:
         print(json.dumps(dataset_names(args.source, args.n_datasets, args.seed)))
         return
     out = args.out or (
-        default_mkr_path() if args.source == "synthetic" and not args.merge else None
+        default_mkr_path()
+        if args.source == "synthetic" and not (args.merge or args.reuse_learning)
+        else None
     )
     if out is None:
         parser.error("--out is required for --source paper and --merge")
-    if args.merge:
+    if args.reuse_learning:
+        base = MetaKnowledgeRepository.load(args.reuse_learning)
+        names = [r.name for r in base.records]
+        if args.source == "paper":
+            data = {n: X for n, X, _ in paper_meta_datasets(names)}
+        else:
+            data = {n: X for n, X, _ in synthetic_meta_datasets(args.n_datasets, args.seed)}
+        mkr = base.with_meta_features(make_extractor(args.meta_features), data)
+    elif args.merge:
         mkr = MetaKnowledgeRepository.merge(
             [MetaKnowledgeRepository.load(p) for p in sorted(args.merge)]
         )
@@ -155,6 +191,7 @@ def main(argv: list[str] | None = None) -> None:
             seed=args.seed, n_jobs=args.n_jobs, max_clusters=args.max_clusters,
             cvi_max_samples=args.cvi_max_samples or None, strategy=args.strategy,
             optimizer=args.optimizer, warmstarts_by=args.warmstarts_by, top_k=args.top_k,
+            meta_features=args.meta_features,
         )  # fmt: skip
     out.parent.mkdir(parents=True, exist_ok=True)
     mkr.save(out)
