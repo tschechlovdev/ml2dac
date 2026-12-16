@@ -109,18 +109,26 @@ def run_dataset(
     guards: Sequence[bool] = (True, False),
     n_trials: int = 30,
     n_warmstarts: int = 5,
-    max_clusters: int = 12,
+    max_clusters: int | None = 12,
     mkr_name: str = "default",
+    n_similar: int = 3,
+    limit_algorithms: bool = False,
+    time_limit: float | None = None,
 ) -> Iterator[Row]:
-    """Yield one :class:`Row` per run (see module docstring)."""
+    """Yield one :class:`Row` per run (see module docstring).
+
+    ``cvis`` may contain ``"auto"``: the CVI predicted by the MKR (recorded under its name).
+    ``max_clusters=None`` uses ``min(200, n // 2)``, the paper's wide cluster-count range.
+    """
     true_k = int(len(np.unique(y)))
     columns = _column_plan(features)
-    max_clusters = max(max_clusters, true_k + 2)
     for pipeline in pipelines:
         config = PreprocessingConfig(columns=columns, steps=list(PIPELINES[pipeline]))
         prep = Preprocessor(config, seed=0).fit_transform(features)
         X, y_kept = prep.X, y[prep.kept_rows]
         view = explain_meta_learning(X, mkr)
+        k_max = min(200, len(X) // 2) if max_clusters is None else max_clusters
+        k_max = max(k_max, true_k + 2)
         common = {
             "dataset": name,
             "pipeline": pipeline,
@@ -151,15 +159,17 @@ def run_dataset(
                         try:
                             result = model.fit(
                                 X, cvi=cvi, n_trials=n_trials, n_warmstarts=n_warmstarts,
-                                max_clusters=max_clusters,
+                                max_clusters=k_max, n_similar=n_similar,
+                                limit_algorithms=limit_algorithms, time_limit=time_limit,
                             )  # fmt: skip
                             labels = result.labels
                             algorithm = result.best_config["algorithm"]
                         except NoValidClusteringError:
                             labels, algorithm = np.full(len(X), -1), None
+                        used = view.cvi if cvi == "auto" else cvi
                         yield Row(
-                            **common, guard=guard, seed=seed, cvi=cvi,
-                            is_predicted=cvi == view.cvi, algorithm=algorithm,
+                            **common, guard=guard, seed=seed, cvi=used,
+                            is_predicted=used == view.cvi, algorithm=algorithm,
                             n_clusters=int(len(np.unique(labels[labels != -1]))),
                             noise=float(np.mean(labels == -1)),
                             ari=float(adjusted_rand_score(y_kept, labels)),
@@ -175,10 +185,39 @@ def main(argv: list[str] | None = None) -> Path:
     parser.add_argument("--out", type=Path, default=Path("results"))
     parser.add_argument("--seeds", default="0,1,2,3,4")
     parser.add_argument("--n-trials", type=int, default=30)
-    parser.add_argument("--max-rows", type=int, default=500)
+    parser.add_argument("--max-rows", type=int, default=500, help="0 = all rows")
     parser.add_argument("--pipelines", default=",".join(PIPELINES))
     parser.add_argument("--mkr", type=Path, help="MKR file (default: the shipped default MKR)")
+    parser.add_argument("--n-warmstarts", type=int, default=5)
+    parser.add_argument("--n-similar", type=int, default=3)
+    parser.add_argument("--limit-algorithms", action="store_true")
+    parser.add_argument(
+        "--cvis", default="all", help="'all' internal CVIs, 'auto' (predicted only) or a list"
+    )
+    parser.add_argument("--guards", default="on,off", help="cluster-size guard: on, off or both")
+    parser.add_argument("--time-limit", type=float, help="seconds per ML2DAC run")
+    parser.add_argument(
+        "--preset", choices=("demo", "paper"), default="demo",
+        help="paper: SIGMOD '23 application settings (100 trials, 50 warmstarts from the most "
+        "similar dataset, search space limited to their algorithms, all rows, predicted CVI, "
+        "k up to 200)",
+    )  # fmt: skip
     args = parser.parse_args(argv)
+    if args.preset == "paper":
+        args.n_trials, args.n_warmstarts, args.n_similar = 100, 50, 1
+        args.limit_algorithms, args.cvis, args.max_rows = True, "auto", 0
+        # the paper allowed 2 h per run; 15 min keeps the largest dataset (letter, 20,000
+        # rows, 20 runs) within one 6 h GitHub Actions job
+        args.time_limit = args.time_limit or 900
+        if args.pipelines == ",".join(PIPELINES):
+            args.pipelines = "raw,standard"
+    if args.cvis == "all":
+        cvis = list(INTERNAL_CVIS)
+    elif args.cvis == "auto":
+        cvis = ["auto"]
+    else:
+        cvis = args.cvis.split(",")
+    guards = [{"on": True, "off": False}[g] for g in args.guards.split(",")]
 
     warnings.filterwarnings("ignore")
     try:
@@ -187,7 +226,7 @@ def main(argv: list[str] | None = None) -> Path:
         optuna.logging.set_verbosity(optuna.logging.ERROR)
     except ImportError:  # pragma: no cover - optuna is a core dependency
         pass
-    features, y = load_labelled_csv(args.data, args.max_rows)
+    features, y = load_labelled_csv(args.data, args.max_rows or None)
     args.out.mkdir(parents=True, exist_ok=True)
     out = args.out / f"{args.data.stem}.jsonl"
     mkr = MetaKnowledgeRepository.load(args.mkr) if args.mkr else MetaKnowledgeRepository.default()
@@ -195,8 +234,12 @@ def main(argv: list[str] | None = None) -> Path:
         for row in run_dataset(
             args.data.stem, features, y, mkr,
             seeds=[int(s) for s in args.seeds.split(",")],
-            pipelines=args.pipelines.split(","), n_trials=args.n_trials,
+            pipelines=args.pipelines.split(","), cvis=cvis, guards=guards,
+            n_trials=args.n_trials, n_warmstarts=args.n_warmstarts,
+            max_clusters=None if args.preset == "paper" else 12,
             mkr_name=args.mkr.name.split(".")[0] if args.mkr else "default",
+            n_similar=args.n_similar, limit_algorithms=args.limit_algorithms,
+            time_limit=args.time_limit,
         ):  # fmt: skip
             fh.write(json.dumps(asdict(row)) + "\n")
             fh.flush()

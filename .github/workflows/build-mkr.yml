@@ -27,6 +27,9 @@ on:
       max_clusters:
         description: "Cap of the cluster-count range (paper search space: 200)"
         default: "200"
+      top_k:
+        description: "Warmstart configurations stored per meta-dataset (paper: 50)"
+        default: "50"
       cvi_max_samples:
         description: "Subsample size for Dunn/COP/DBCV (0 = all points, as in the paper)"
         default: "0"
@@ -96,11 +99,12 @@ jobs:
           CVI_MAX_SAMPLES: ${{ inputs.cvi_max_samples }}
           STRATEGY: ${{ inputs.strategy }}
           WARMSTARTS_BY: ${{ inputs.warmstarts_by }}
+          TOP_K: ${{ inputs.top_k }}
           KEY: ${{ steps.key.outputs.key }}
         run: |
           ml2dac-build-mkr --source "$SOURCE" --names "$NAME" --n-configs "$N_CONFIGS" \
             --max-clusters "$MAX_CLUSTERS" --cvi-max-samples "$CVI_MAX_SAMPLES" \
-            --strategy "$STRATEGY" --warmstarts-by "$WARMSTARTS_BY" \
+            --strategy "$STRATEGY" --warmstarts-by "$WARMSTARTS_BY" --top-k "$TOP_K" \
             --out "shards/$KEY.json.gz"
       - uses: actions/upload-artifact@v4
         with:
@@ -157,6 +161,7 @@ jobs:
           CVI_MAX_SAMPLES: ${{ inputs.cvi_max_samples }}
           STRATEGY: ${{ inputs.strategy }}
           WARMSTARTS_BY: ${{ inputs.warmstarts_by }}
+          TOP_K: ${{ inputs.top_k }}
           FILTER: ${{ inputs.name_filter }}
           REUSE: ${{ inputs.reuse_run }}
         run: |
@@ -164,5 +169,5 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "$BRANCH"
           git add "$OUT"
-          git commit -m "Build $SOURCE MKR (n_configs=$N_CONFIGS, max_clusters=$MAX_CLUSTERS, cvi_max_samples=$CVI_MAX_SAMPLES, strategy=$STRATEGY, warmstarts_by=$WARMSTARTS_BY, rebuilt='$FILTER', reused run '$REUSE', run ${{ github.run_id }})"
+          git commit -m "Build $SOURCE MKR (n_configs=$N_CONFIGS, max_clusters=$MAX_CLUSTERS, cvi_max_samples=$CVI_MAX_SAMPLES, strategy=$STRATEGY, warmstarts_by=$WARMSTARTS_BY, top_k=$TOP_K, rebuilt='$FILTER', reused run '$REUSE', run ${{ github.run_id }})"
           git push origin "$BRANCH"

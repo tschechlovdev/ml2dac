@@ -46,22 +46,42 @@ def ml2dac_runs(df: pd.DataFrame, guard: bool = True) -> pd.DataFrame:
     return df[(df.cvi != "oracle_kmeans") & df.is_predicted & (df.guard == guard)]
 
 
+def has_cvi_grid(df: pd.DataFrame) -> bool:
+    """True if several CVIs were run per (pipeline, dataset, seed), i.e. a best CVI exists."""
+    runs = df[df.cvi != "oracle_kmeans"]
+    return bool(runs.groupby(["pipeline", "dataset", "seed", "guard"]).cvi.nunique().max() > 1)
+
+
+def has_guard_off(df: pd.DataFrame) -> bool:
+    return bool((~df[df.cvi != "oracle_kmeans"].guard).any())
+
+
 def preprocessing_table(df: pd.DataFrame) -> pd.DataFrame:
-    """Mean ARI per pipeline: ML2DAC (guard on/off), best CVI per run, k-means with true k."""
+    """ARI per pipeline (mean over datasets of per-dataset means over seeds): ML2DAC with and
+    without guard (plus median), best CVI per run, k-means with true k, OOD share."""
     per_ds = {}
-    for guard in (True, False):
+    for guard in (True, False) if has_guard_off(df) else (True,):
         runs = ml2dac_runs(df, guard)
         per_ds[f"ML2DAC{'' if guard else ' (no guard)'}"] = runs.groupby(
             ["pipeline", "dataset"]
         ).ari.mean()
-    grid = df[(df.cvi != "oracle_kmeans") & df.guard]
-    best = grid.groupby(["pipeline", "dataset", "seed"]).ari.max()
-    per_ds["best CVI (oracle)"] = best.groupby(["pipeline", "dataset"]).mean()
+    if has_cvi_grid(df):
+        grid = df[(df.cvi != "oracle_kmeans") & df.guard]
+        best = grid.groupby(["pipeline", "dataset", "seed"]).ari.max()
+        per_ds["best CVI (oracle)"] = best.groupby(["pipeline", "dataset"]).mean()
     oracle = df[df.cvi == "oracle_kmeans"]
     per_ds["k-means, true k"] = oracle.groupby(["pipeline", "dataset"]).ari.mean()
-    table = pd.DataFrame(per_ds).groupby("pipeline").mean()
+    frame = pd.DataFrame(per_ds)
+    table = frame.groupby("pipeline").mean()
+    table.insert(1, "ML2DAC median", frame["ML2DAC"].groupby("pipeline").median())
     table["out of distribution"] = df.groupby("pipeline").out_of_distribution.mean()
     return table.reindex([p for p in ORDER if p in table.index])
+
+
+def per_dataset_table(df: pd.DataFrame) -> pd.DataFrame:
+    """Mean ARI of ML2DAC (guard on) per dataset and pipeline."""
+    table = ml2dac_runs(df, True).groupby(["dataset", "pipeline"]).ari.mean().unstack()
+    return table[[p for p in ORDER if p in table.columns]]
 
 
 def last_pipeline(df: pd.DataFrame) -> str:
@@ -134,8 +154,9 @@ def tests(df: pd.DataFrame) -> dict[str, str]:
         out["raw -> standard (ML2DAC)"] = paired_test(on["raw"], on["standard"])
     if {"raw", "standard+iforest"} <= set(on.index.get_level_values(0)):
         out["raw -> standard+iforest (ML2DAC)"] = paired_test(on["raw"], on["standard+iforest"])
-    for pipeline in on.index.get_level_values(0).unique():
-        out[f"guard off -> on ({pipeline})"] = paired_test(off[pipeline], on[pipeline])
+    if has_guard_off(df):
+        for pipeline in on.index.get_level_values(0).unique():
+            out[f"guard off -> on ({pipeline})"] = paired_test(off[pipeline], on[pipeline])
     return out
 
 
@@ -150,8 +171,14 @@ def figures(df: pd.DataFrame, out: Path) -> list[Path]:
     paths = []
     t = preprocessing_table(df)
     fig, ax = plt.subplots(figsize=(7, 3.2), dpi=200)
-    cols = ["ML2DAC (no guard)", "ML2DAC", "best CVI (oracle)", "k-means, true k"]
-    t[cols].plot.bar(ax=ax, rot=0, width=0.8, color=["#b0b7c3", "#1f6feb", "#7fb3ff", "#999"])
+    palette = {
+        "ML2DAC (no guard)": "#b0b7c3",
+        "ML2DAC": "#1f6feb",
+        "best CVI (oracle)": "#7fb3ff",
+        "k-means, true k": "#999999",
+    }
+    cols = [c for c in palette if c in t.columns]
+    t[cols].plot.bar(ax=ax, rot=0, width=0.8, color=[palette[c] for c in cols])
     ax.set_ylabel("mean ARI")
     ax.set_xlabel("")
     ax.legend(frameon=False, fontsize=7, ncol=2)
@@ -159,6 +186,19 @@ def figures(df: pd.DataFrame, out: Path) -> list[Path]:
     fig.tight_layout()
     paths.append(out / "preprocessing.png")
     fig.savefig(paths[-1])
+    if not has_cvi_grid(df):
+        plt.close("all")
+        return paths
+    if not has_guard_off(df):
+        r = regret_table(df)
+        fig, ax = plt.subplots(figsize=(7, 3.2), dpi=200)
+        r[["predicted", "best"]].plot.bar(ax=ax, rot=0, width=0.7, color=["#d62728", "#1f77b4"])
+        ax.set_ylabel("mean ARI")
+        fig.tight_layout()
+        paths.append(out / "regret.png")
+        fig.savefig(paths[-1])
+        plt.close("all")
+        return paths
     g = guard_table(df)
     fig, ax = plt.subplots(figsize=(7, 3.2), dpi=200)
     g.plot.bar(ax=ax, rot=30, width=0.8, color=["#b0b7c3", "#1f6feb"])
@@ -188,16 +228,26 @@ def write_summary(df: pd.DataFrame, out: Path) -> Path:
         "# ML2DAC paper experiments",
         f"{df.dataset.nunique()} datasets, seeds {seeds}, {len(df)} runs, "
         f"MKR: {', '.join(sorted(df['mkr'].unique())) if 'mkr' in df else 'default'}.",
-        "## Preprocessing (mean ARI)",
+        "## Preprocessing (ARI)",
         to_markdown(preprocessing_table(df)),
-        f"## Cluster-size guard ({last_pipeline(df)}, mean ARI per CVI)",
-        to_markdown(guard_table(df)),
-        "## Predicted vs. best CVI (guard on)",
-        to_markdown(regret_table(df)),
-        "## Scaling blindness (raw vs. standard)",
-        "\n".join(f"- {k}: {v}" for k, v in scaling_blindness(df).items()),
+    ]
+    if has_cvi_grid(df) and has_guard_off(df):
+        parts += [
+            f"## Cluster-size guard ({last_pipeline(df)}, mean ARI per CVI)",
+            to_markdown(guard_table(df)),
+        ]
+    if has_cvi_grid(df):
+        parts += [
+            "## Predicted vs. best CVI (guard on)",
+            to_markdown(regret_table(df)),
+            "## Scaling blindness (raw vs. standard)",
+            "\n".join(f"- {k}: {v}" for k, v in scaling_blindness(df).items()),
+        ]
+    parts += [
         "## Paired Wilcoxon tests over datasets",
         "\n".join(f"- {k}: {v}" for k, v in tests(df).items()),
+        "## Per dataset (ML2DAC, guard on, mean ARI over seeds)",
+        to_markdown(per_dataset_table(df)),
     ]
     path = out / "summary.md"
     path.write_text("\n\n".join(parts) + "\n")

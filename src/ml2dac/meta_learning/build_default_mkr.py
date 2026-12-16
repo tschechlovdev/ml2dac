@@ -125,7 +125,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--top-k", type=int, default=3, help="warmstarts per meta-dataset")
     parser.add_argument(
         "--paper-settings", action="store_true",
-        help="shortcut for --strategy optimize --warmstarts-by ari --n-configs 100",
+        help="shortcut for --strategy optimize --warmstarts-by ari --n-configs 100 --top-k 50",
     )  # fmt: skip
     parser.add_argument("--names", help="comma-separated subset of meta-datasets (a shard)")
     parser.add_argument("--list", action="store_true", help="print dataset names as JSON")
@@ -149,6 +149,7 @@ def main(argv: list[str] | None = None) -> None:
         names = args.names.split(",") if args.names else None
         if args.paper_settings:
             args.strategy, args.warmstarts_by, args.n_configs = "optimize", "ari", 100
+            args.top_k = 50
         mkr = build_mkr(
             args.source, names, n_datasets=args.n_datasets, n_configs=args.n_configs,
             seed=args.seed, n_jobs=args.n_jobs, max_clusters=args.max_clusters,

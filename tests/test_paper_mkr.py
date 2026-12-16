@@ -108,4 +108,5 @@ def test_cli_paper_settings(monkeypatch, tmp_path):
     monkeypatch.setattr("ml2dac.meta_learning.build_default_mkr.build_mkr", fake_build)
     main(["--n-datasets", "2", "--paper-settings", "--out", str(tmp_path / "a.json.gz")])
     assert (seen["strategy"], seen["warmstarts_by"], seen["n_configs"]) == ("optimize", "ari", 100)
+    assert seen["top_k"] == 50
     assert seen["cvi_max_samples"] is None

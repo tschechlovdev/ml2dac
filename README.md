@@ -180,6 +180,14 @@ python -m ml2dac.experiments.real_world --data real_world_data/wine.csv --out re
 python -m ml2dac.experiments.summary --results results --out results/summary
 ```
 
+`--preset paper` uses the application settings of the SIGMOD '23 real-world experiment instead:
+100 trials, 50 warmstarts from the single most similar meta-dataset, search space limited to
+the algorithms of these warmstarts (`ML2DAC.fit(..., limit_algorithms=True)`), all rows, only
+the predicted CVI and k up to `min(200, n / 2)`; pipelines raw and standard; at most 15 min per
+run (the paper allowed 2 h). Combine it with the
+paper MKR (`--mkr src/ml2dac/data/paper_mkr.json.gz`). The summary reports mean and median ARI
+and a per-dataset table.
+
 On GitHub, the manually triggered workflow **Paper experiments**
 ([`.github/workflows/experiments.yml`](.github/workflows/experiments.yml)) runs one job per
 dataset and uploads the JSON lines, `summary.md` (tables + Wilcoxon tests) and figures as
@@ -216,7 +224,8 @@ ml2dac-build-mkr --source paper --paper-settings --max-clusters 200 --out paper_
 trials per meta-dataset (`--strategy optimize`; the paper used SMAC, here Optuna TPE), all
 internal CVIs are computed for every evaluated configuration, the best CVI is the one with the
 highest Spearman correlation to ARI, and the warmstarts are the configurations with the highest
-ARI (`--warmstarts-by ari`, without repeating an algorithm with the same ARI). The default MKR
+ARI (`--warmstarts-by ari`, without repeating an algorithm with the same ARI; 50 per
+meta-dataset, `--top-k 50`). The default MKR
 uses 40 random configurations and the top configurations per CVI instead.
 
 Building all 78 datasets takes hours on a laptop. The manually triggered workflow **Build MKR**
