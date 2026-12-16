@@ -12,8 +12,18 @@ on:
         type: choice
         options: [paper, synthetic]
       n_configs:
-        description: "Random configurations per meta-dataset"
-        default: "40"
+        description: "Configurations (or optimizer trials) per meta-dataset (paper: 100)"
+        default: "100"
+      strategy:
+        description: "random configurations, or optimize ARI with Optuna TPE (paper)"
+        default: "optimize"
+        type: choice
+        options: [optimize, random]
+      warmstarts_by:
+        description: "Warmstarts: top configurations by ARI (paper) or per CVI"
+        default: "ari"
+        type: choice
+        options: [ari, cvi]
       max_clusters:
         description: "Cap of the cluster-count range (paper search space: 200)"
         default: "200"
@@ -84,10 +94,13 @@ jobs:
           N_CONFIGS: ${{ inputs.n_configs }}
           MAX_CLUSTERS: ${{ inputs.max_clusters }}
           CVI_MAX_SAMPLES: ${{ inputs.cvi_max_samples }}
+          STRATEGY: ${{ inputs.strategy }}
+          WARMSTARTS_BY: ${{ inputs.warmstarts_by }}
           KEY: ${{ steps.key.outputs.key }}
         run: |
           ml2dac-build-mkr --source "$SOURCE" --names "$NAME" --n-configs "$N_CONFIGS" \
             --max-clusters "$MAX_CLUSTERS" --cvi-max-samples "$CVI_MAX_SAMPLES" \
+            --strategy "$STRATEGY" --warmstarts-by "$WARMSTARTS_BY" \
             --out "shards/$KEY.json.gz"
       - uses: actions/upload-artifact@v4
         with:
@@ -142,6 +155,8 @@ jobs:
           N_CONFIGS: ${{ inputs.n_configs }}
           MAX_CLUSTERS: ${{ inputs.max_clusters }}
           CVI_MAX_SAMPLES: ${{ inputs.cvi_max_samples }}
+          STRATEGY: ${{ inputs.strategy }}
+          WARMSTARTS_BY: ${{ inputs.warmstarts_by }}
           FILTER: ${{ inputs.name_filter }}
           REUSE: ${{ inputs.reuse_run }}
         run: |
@@ -149,5 +164,5 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "$BRANCH"
           git add "$OUT"
-          git commit -m "Build $SOURCE MKR (n_configs=$N_CONFIGS, max_clusters=$MAX_CLUSTERS, cvi_max_samples=$CVI_MAX_SAMPLES, rebuilt='$FILTER', reused run '$REUSE', run ${{ github.run_id }})"
+          git commit -m "Build $SOURCE MKR (n_configs=$N_CONFIGS, max_clusters=$MAX_CLUSTERS, cvi_max_samples=$CVI_MAX_SAMPLES, strategy=$STRATEGY, warmstarts_by=$WARMSTARTS_BY, rebuilt='$FILTER', reused run '$REUSE', run ${{ github.run_id }})"
           git push origin "$BRANCH"

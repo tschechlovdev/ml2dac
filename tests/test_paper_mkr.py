@@ -87,8 +87,8 @@ def test_cli_merge_needs_out(tmp_path):
 def test_cli_cvi_max_samples_default_is_all_points(monkeypatch, tmp_path):
     seen = {}
 
-    def fake_build(*args):
-        seen["cvi_max_samples"] = args[-1]
+    def fake_build(*args, **kwargs):
+        seen.update(kwargs)
         return build_mkr("synthetic", n_datasets=2, n_configs=4)
 
     monkeypatch.setattr("ml2dac.meta_learning.build_default_mkr.build_mkr", fake_build)
@@ -96,3 +96,16 @@ def test_cli_cvi_max_samples_default_is_all_points(monkeypatch, tmp_path):
     assert seen["cvi_max_samples"] is None
     main(["--n-datasets", "2", "--cvi-max-samples", "300", "--out", str(tmp_path / "b.json.gz")])
     assert seen["cvi_max_samples"] == 300
+
+
+def test_cli_paper_settings(monkeypatch, tmp_path):
+    seen = {}
+
+    def fake_build(*args, **kwargs):
+        seen.update(kwargs)
+        return build_mkr("synthetic", n_datasets=2, n_configs=4)
+
+    monkeypatch.setattr("ml2dac.meta_learning.build_default_mkr.build_mkr", fake_build)
+    main(["--n-datasets", "2", "--paper-settings", "--out", str(tmp_path / "a.json.gz")])
+    assert (seen["strategy"], seen["warmstarts_by"], seen["n_configs"]) == ("optimize", "ari", 100)
+    assert seen["cvi_max_samples"] is None

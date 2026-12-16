@@ -20,7 +20,12 @@ from pathlib import Path
 
 import numpy as np
 
-from ml2dac.meta_learning.learning_phase import LearningPhase, MetaDataset
+from ml2dac.meta_learning.learning_phase import (
+    STRATEGIES,
+    WARMSTARTS_BY,
+    LearningPhase,
+    MetaDataset,
+)
 from ml2dac.meta_learning.mkr import DEFAULT_MKR_FILE, MetaKnowledgeRepository
 from ml2dac.meta_learning.paper_datasets import paper_dataset_names, paper_meta_datasets
 from ml2dac.ui.data_generator import GENERATORS, generate_dataset
@@ -71,6 +76,10 @@ def build_mkr(
     n_jobs: int = 1,
     max_clusters: int = 20,
     cvi_max_samples: int | None = None,
+    strategy: str = "random",
+    optimizer: str = "optuna",
+    warmstarts_by: str = "cvi",
+    top_k: int = 3,
 ) -> MetaKnowledgeRepository:
     """Build an MKR from ``source`` (``synthetic`` or ``paper``), optionally only ``names``."""
     if source not in ("synthetic", "paper"):
@@ -86,7 +95,8 @@ def build_mkr(
     position = {name: i for i, name in enumerate(all_names)}
     phase = LearningPhase(
         n_configs=n_configs, seed=seed, n_jobs=n_jobs, max_clusters=max_clusters,
-        cvi_max_samples=cvi_max_samples,
+        cvi_max_samples=cvi_max_samples, strategy=strategy, optimizer=optimizer,
+        warmstarts_by=warmstarts_by, top_k=top_k,
     )  # fmt: skip
     return phase.build(datasets, indices=[position[d[0]] for d in datasets])
 
@@ -102,6 +112,20 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--cvi-max-samples", type=int, default=0,
         help="subsample size for Dunn/COP/DBCV (0 = all points, as in the paper)",
+    )  # fmt: skip
+    parser.add_argument(
+        "--strategy", choices=STRATEGIES, default="random",
+        help="random configurations, or an optimizer maximising ARI (paper: optimize)",
+    )  # fmt: skip
+    parser.add_argument("--optimizer", default="optuna", help="for --strategy optimize")
+    parser.add_argument(
+        "--warmstarts-by", choices=WARMSTARTS_BY, default="cvi",
+        help="top configurations per CVI, or by ARI (paper: ari)",
+    )  # fmt: skip
+    parser.add_argument("--top-k", type=int, default=3, help="warmstarts per meta-dataset")
+    parser.add_argument(
+        "--paper-settings", action="store_true",
+        help="shortcut for --strategy optimize --warmstarts-by ari --n-configs 100",
     )  # fmt: skip
     parser.add_argument("--names", help="comma-separated subset of meta-datasets (a shard)")
     parser.add_argument("--list", action="store_true", help="print dataset names as JSON")
@@ -123,9 +147,13 @@ def main(argv: list[str] | None = None) -> None:
         )
     else:
         names = args.names.split(",") if args.names else None
+        if args.paper_settings:
+            args.strategy, args.warmstarts_by, args.n_configs = "optimize", "ari", 100
         mkr = build_mkr(
-            args.source, names, args.n_datasets, args.n_configs, args.seed, args.n_jobs,
-            args.max_clusters, args.cvi_max_samples or None,
+            args.source, names, n_datasets=args.n_datasets, n_configs=args.n_configs,
+            seed=args.seed, n_jobs=args.n_jobs, max_clusters=args.max_clusters,
+            cvi_max_samples=args.cvi_max_samples or None, strategy=args.strategy,
+            optimizer=args.optimizer, warmstarts_by=args.warmstarts_by, top_k=args.top_k,
         )  # fmt: skip
     out.parent.mkdir(parents=True, exist_ok=True)
     mkr.save(out)
