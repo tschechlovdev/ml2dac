@@ -218,6 +218,14 @@ job, merges the shards and pushes the result to a new branch `mkr/<source>-<run 
 pull request. Meta-features, learning procedure and optimizer are those of this library, so the
 result is the paper's *meta-datasets*, not a bit-exact copy of the paper's MKR.
 
+One more difference matters for the large datasets: to keep memory bounded, Dunn, COP and DBCV
+are computed on a fixed random subsample of 5,000 points (seed 0) when a dataset is larger,
+and silhouette on at most 10,000 points (`MAX_PAIRWISE_SAMPLES` and `MAX_SILHOUETTE_SAMPLES`
+in `ml2dac.cvis.internal`). For the paper's meta-datasets this affects Dunn, COP and DBCV on
+the 26 datasets with n = 10,000 (silhouette and n <= 5,000 are computed on all points), so their
+learned best CVI can differ from a computation on all points. With the subsample, the largest meta-dataset (n =
+10,000, d = 50, k = 50) needs about 1 GB per process for every algorithm and CVI.
+
 ## Streamlit UI
 
 ```bash
