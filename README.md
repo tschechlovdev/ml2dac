@@ -209,14 +209,22 @@ seed, and the learning phase of this library turns them into an MKR:
 
 ```bash
 ml2dac-build-mkr --source paper --list                     # the 78 dataset names
-ml2dac-build-mkr --source paper --max-clusters 200 --out paper_mkr.json.gz
+ml2dac-build-mkr --source paper --paper-settings --max-clusters 200 --out paper_mkr.json.gz
 ```
+
+`--paper-settings` follows the paper's learning phase: an optimizer maximises ARI for 100
+trials per meta-dataset (`--strategy optimize`; the paper used SMAC, here Optuna TPE), all
+internal CVIs are computed for every evaluated configuration, the best CVI is the one with the
+highest Spearman correlation to ARI, and the warmstarts are the configurations with the highest
+ARI (`--warmstarts-by ari`, without repeating an algorithm with the same ARI). The default MKR
+uses 40 random configurations and the top configurations per CVI instead.
 
 Building all 78 datasets takes hours on a laptop. The manually triggered workflow **Build MKR**
 ([`.github/workflows/build-mkr.yml`](.github/workflows/build-mkr.yml)) learns one dataset per
 job, merges the shards and pushes the result to a new branch `mkr/<source>-<run id>` for a
-pull request. Meta-features, learning procedure and optimizer are those of this library, so the
-result is the paper's *meta-datasets*, not a bit-exact copy of the paper's MKR.
+pull request. Meta-features (no pymfe), search space and optimizer (Optuna TPE instead of SMAC)
+are those of this library, so the result follows the paper's meta-datasets and learning
+procedure but is not a bit-exact copy of the paper's MKR.
 
 Dunn, COP and DBCV need all pairwise distances. In the UI and the application phase they are
 computed on a fixed subsample of 5,000 points for larger datasets, to protect against large
