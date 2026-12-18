@@ -230,7 +230,8 @@ mkr.save("my_mkr.json.gz")
 model = ML2DAC(MetaKnowledgeRepository.load("my_mkr.json.gz"))
 ```
 
-The default MKR can be rebuilt with `ml2dac-build-mkr --n-datasets 150 --n-configs 40`.
+The default MKR can be rebuilt with `ml2dac-build-mkr --n-datasets 150 --n-configs 40`. The shipped file
+is built with exactly this command (seed 0, `--n-jobs` does not change the result).
 
 ### The paper's meta-knowledge
 
