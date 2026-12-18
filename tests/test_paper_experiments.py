@@ -109,7 +109,7 @@ def test_paper_preset(labelled_csv, tmp_path, monkeypatch):
     assert (seen["n_trials"], seen["n_warmstarts"], seen["n_similar"]) == (100, 50, 1)
     assert seen["limit_algorithms"] is True and seen["cvis"] == ["auto"]
     assert seen["max_clusters"] is None and seen["pipelines"] == ["raw", "standard"]
-    assert seen["time_limit"] == 900
+    assert seen["time_limit"] == 900 and seen["normalize"] is True
     rows = [json.loads(line) for line in out.read_text().splitlines()]
     runs = [r for r in rows if r["cvi"] != "oracle_kmeans"]
     assert all(r["is_predicted"] for r in runs)

@@ -28,10 +28,10 @@ on:
         description: "Cap of the cluster-count range (paper search space: 200)"
         default: "200"
       meta_features:
-        description: "native (22 features) or paper (pymfe statistical + general)"
+        description: "native (22) or paper (pymfe statistical + general); -raw: unscaled data"
         default: "native"
         type: choice
-        options: [native, paper]
+        options: [native, native-raw, paper, paper-raw]
       top_k:
         description: "Warmstart configurations stored per meta-dataset (paper: 50)"
         default: "50"

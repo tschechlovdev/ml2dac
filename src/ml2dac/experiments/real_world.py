@@ -114,11 +114,13 @@ def run_dataset(
     n_similar: int = 3,
     limit_algorithms: bool = False,
     time_limit: float | None = None,
+    normalize: bool = False,
 ) -> Iterator[Row]:
     """Yield one :class:`Row` per run (see module docstring).
 
     ``cvis`` may contain ``"auto"``: the CVI predicted by the MKR (recorded under its name).
     ``max_clusters=None`` uses ``min(200, n // 2)``, the paper's wide cluster-count range.
+    ``normalize=True`` clusters a standardised copy while meta-features see the stage as given.
     """
     true_k = int(len(np.unique(y)))
     columns = _column_plan(features)
@@ -155,7 +157,7 @@ def run_dataset(
                 for seed in seeds:
                     for cvi in cvis:
                         start = time.perf_counter()
-                        model = ML2DAC(mkr, seed=seed, normalize=False)
+                        model = ML2DAC(mkr, seed=seed, normalize=normalize)
                         try:
                             result = model.fit(
                                 X, cvi=cvi, n_trials=n_trials, n_warmstarts=n_warmstarts,
@@ -197,6 +199,11 @@ def main(argv: list[str] | None = None) -> Path:
     parser.add_argument("--guards", default="on,off", help="cluster-size guard: on, off or both")
     parser.add_argument("--time-limit", type=float, help="seconds per ML2DAC run")
     parser.add_argument(
+        "--normalize", action="store_true",
+        help="cluster a standardised copy of each stage (as the paper's optimizer did); the "
+        "meta-features still see the stage as given",
+    )  # fmt: skip
+    parser.add_argument(
         "--preset", choices=("demo", "paper"), default="demo",
         help="paper: SIGMOD '23 application settings (100 trials, 50 warmstarts from the most "
         "similar dataset, search space limited to their algorithms, all rows, predicted CVI, "
@@ -209,6 +216,7 @@ def main(argv: list[str] | None = None) -> Path:
         # the paper allowed 2 h per run; 15 min keeps the largest dataset (letter, 20,000
         # rows, 20 runs) within one 6 h GitHub Actions job
         args.time_limit = args.time_limit or 900
+        args.normalize = True  # the paper's SMAC optimizer always standardised the data
         if args.pipelines == ",".join(PIPELINES):
             args.pipelines = "raw,standard"
     if args.cvis == "all":
@@ -239,7 +247,7 @@ def main(argv: list[str] | None = None) -> Path:
             max_clusters=None if args.preset == "paper" else 12,
             mkr_name=args.mkr.name.split(".")[0] if args.mkr else "default",
             n_similar=args.n_similar, limit_algorithms=args.limit_algorithms,
-            time_limit=args.time_limit,
+            time_limit=args.time_limit, normalize=args.normalize,
         ):  # fmt: skip
             fh.write(json.dumps(asdict(row)) + "\n")
             fh.flush()

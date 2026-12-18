@@ -5,6 +5,11 @@ NumPy/SciPy/scikit-learn. Optionally (``use_pymfe=True``) five statistical meta-
 `pymfe` are appended; extraction problems in `pymfe` never abort the run (missing values
 become ``nan``).
 
+By default the input is standardised first (z-score per feature), so meta-features do not
+depend on the units of the data and scaling steps are invisible to them. With
+``standardize=False`` they are computed on the data as given, like in the SIGMOD '23 paper,
+where scale information reached the CVI classifier.
+
 ``pymfe_groups`` adds *all* label-free meta-features of whole pymfe groups with pymfe's default
 summaries, as in the SIGMOD '23 paper (which used e.g. ``statistical`` + ``general``); missing
 values become 0 like in the paper. :data:`PAPER_EXTRACTOR_PARAMS` reproduces that setting:
@@ -20,6 +25,8 @@ import numpy as np
 from scipy import stats
 from sklearn.decomposition import PCA
 from sklearn.neighbors import KDTree
+
+from ml2dac.utils import normalize
 
 NATIVE_FEATURE_NAMES: tuple[str, ...] = (
     "n_instances_log",
@@ -49,11 +56,20 @@ NATIVE_FEATURE_NAMES: tuple[str, ...] = (
 _PYMFE_FEATURES = ["kurtosis", "skewness", "sparsity", "nr_norm", "cor"]
 _PYMFE_SUMMARY = ["mean", "sd"]
 
-#: Meta-features of the paper's real-world experiment: pymfe ``statistical`` + ``general``.
+#: pymfe ``statistical`` + ``general`` (the paper's real-world experiment) on min-max scaled
+#: data, i.e. independent of the units of the data.
 PAPER_EXTRACTOR_PARAMS: dict = {
     "native": False,
     "pymfe_groups": ["statistical", "general"],
     "minmax": True,
+}
+#: As in the paper: pymfe ``statistical`` + ``general`` on all rows of the data as given (not
+#: scaled, not subsampled). Values match the paper's stored meta-features.
+PAPER_RAW_EXTRACTOR_PARAMS: dict = {
+    "native": False,
+    "pymfe_groups": ["statistical", "general"],
+    "standardize": False,
+    "max_instances": None,
 }
 
 
@@ -117,11 +133,12 @@ class MetaFeatureExtractor:
     def __init__(
         self,
         use_pymfe: bool = False,
-        max_instances: int = 2000,
+        max_instances: int | None = 2000,
         seed: int = 0,
         native: bool = True,
         pymfe_groups: list[str] | tuple[str, ...] | None = None,
         minmax: bool = False,
+        standardize: bool = True,
     ) -> None:
         self.use_pymfe = use_pymfe
         self.max_instances = max_instances
@@ -129,6 +146,7 @@ class MetaFeatureExtractor:
         self.native = native
         self.pymfe_groups = tuple(pymfe_groups) if pymfe_groups else None
         self.minmax = minmax
+        self.standardize = standardize
         if not (native or use_pymfe or self.pymfe_groups):
             raise ValueError("No meta-features selected")
 
@@ -153,17 +171,24 @@ class MetaFeatureExtractor:
                 pymfe_groups=list(self.pymfe_groups) if self.pymfe_groups else None,
                 minmax=self.minmax,
             )
+        if not self.standardize:
+            params["standardize"] = False
         return params
 
     def extract(self, X: np.ndarray) -> dict[str, float]:
-        """Return ``{name: value}`` for dataset ``X`` (rows are instances)."""
+        """Return ``{name: value}`` for dataset ``X`` (rows are instances, as given by the
+        user: standardisation, if enabled, happens here)."""
         X = np.asarray(X, dtype=float)
         if X.ndim != 2 or X.shape[0] < 3 or X.shape[1] < 1:
             raise ValueError("X must be a 2D array with at least 3 rows and 1 column")
         if not np.all(np.isfinite(X)):
             raise ValueError("X contains NaN or infinite values")
         n, d = X.shape
-        if n > self.max_instances:
+        if self.standardize:
+            X = normalize(X)
+            if not np.all(np.isfinite(X)):
+                raise ValueError("X cannot be standardised (values too large)")
+        if self.max_instances is not None and n > self.max_instances:
             rng = np.random.default_rng(self.seed)
             X = X[rng.choice(n, self.max_instances, replace=False)]
         if self.minmax:

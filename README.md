@@ -181,7 +181,8 @@ python -m ml2dac.experiments.summary --results results --out results/summary
 ```
 
 `--preset paper` uses the application settings of the SIGMOD '23 real-world experiment instead:
-100 trials, 50 warmstarts from the single most similar meta-dataset, search space limited to
+100 trials, 50 warmstarts from the single most similar meta-dataset, clustering on a
+standardised copy (as the paper's optimizer did), search space limited to
 the algorithms of these warmstarts (`ML2DAC.fit(..., limit_algorithms=True)`), all rows, only
 the predicted CVI and k up to `min(200, n / 2)`; pipelines raw and standard; at most 15 min per
 run (the paper allowed 2 h). Combine it with the
@@ -208,6 +209,15 @@ ml2dac-build-mkr --source paper --meta-features paper \
 
 `paper_mkr_pymfe.json.gz` is built with exactly this command. Applications pick up the
 extractor settings from the MKR file automatically.
+
+The paper computed its meta-features on the data *as given* (no scaling, all rows). With
+`--meta-features paper-raw` (or `native-raw` for the native set) the extractor does the same;
+by default it standardises its input, which makes meta-features unit-free but blind to scaling
+steps. `paper_mkr_pymfe_raw.json.gz` is built like `paper_mkr_pymfe.json.gz` with
+`--meta-features paper-raw`; its values match the paper's stored meta-features. Note that it
+keeps this library's learned labels, and that the paper's CVI classifier was trained without a
+fixed seed: retraining it on the paper's own meta-features and labels with 20 seeds agrees with
+the stored model on only 8-17 of 21 real-world datasets.
 
 ### Building your own MKR (learning phase)
 
