@@ -24,7 +24,9 @@ def to_markdown(table: pd.DataFrame) -> str:
     head = [table.index.name or ""] + [str(c) for c in table.columns]
     lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
     for idx, row in table.iterrows():
-        cells = [str(idx)] + ["" if pd.isna(v) else f"{v:.3f}" for v in row]
+        cells = [str(idx)] + [
+            "" if pd.isna(v) else f"{v:.3f}" if isinstance(v, int | float) else str(v) for v in row
+        ]
         lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines)
 
@@ -82,6 +84,33 @@ def per_dataset_table(df: pd.DataFrame) -> pd.DataFrame:
     """Mean ARI of ML2DAC (guard on) per dataset and pipeline."""
     table = ml2dac_runs(df, True).groupby(["dataset", "pipeline"]).ari.mean().unstack()
     return table[[p for p in ORDER if p in table.columns]]
+
+
+def per_dataset_cvi_table(df: pd.DataFrame, pipeline: str) -> pd.DataFrame:
+    """Per dataset (guard on, one pipeline): predicted CVI and its mean ARI over seeds, the CVI
+    that is best on most seeds and the mean ARI of the best CVI per seed, the gap, and on how
+    many seeds the predicted CVI was not the best. Sorted by gap (largest first)."""
+    grid = df[(df.cvi != "oracle_kmeans") & df.guard & (df.pipeline == pipeline)]
+    rows = {}
+    for dataset, g in grid.groupby("dataset"):
+        per_seed = g.groupby("seed")
+        best = per_seed.apply(lambda s: s.loc[s.ari.idxmax()], include_groups=False)
+        predicted = g[g.is_predicted]
+        worse = int(
+            (best.ari.values > predicted.groupby("seed").ari.mean().reindex(best.index).values
+             + 1e-9).sum()
+        )  # fmt: skip
+        rows[dataset] = {
+            "predicted CVI": g.predicted_cvi.iloc[0],
+            "ARI predicted": predicted.ari.mean(),
+            "most often best CVI": best.cvi.value_counts().index[0],
+            "ARI best": best.ari.mean(),
+            "gap": best.ari.mean() - predicted.ari.mean(),
+            "seeds predicted worse": f"{worse}/{len(best)}",
+        }
+    table = pd.DataFrame.from_dict(rows, orient="index").sort_values("gap", ascending=False)
+    table.index.name = "dataset"
+    return table
 
 
 def last_pipeline(df: pd.DataFrame) -> str:
@@ -249,6 +278,12 @@ def write_summary(df: pd.DataFrame, out: Path) -> Path:
         "## Per dataset (ML2DAC, guard on, mean ARI over seeds)",
         to_markdown(per_dataset_table(df)),
     ]
+    if has_cvi_grid(df):
+        for pipeline in [p for p in ("raw", "standard") if p in set(df.pipeline)]:
+            parts += [
+                f"## Predicted vs. best CVI per dataset ({pipeline}, guard on)",
+                to_markdown(per_dataset_cvi_table(df, pipeline)),
+            ]
     path = out / "summary.md"
     path.write_text("\n\n".join(parts) + "\n")
     figures(df, out)
