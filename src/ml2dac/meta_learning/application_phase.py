@@ -126,7 +126,7 @@ class ML2DAC:
         mkr = self._get_mkr()
         extractor = MetaFeatureExtractor(**mkr.extractor_params)
         # the MKR stores meta-features of standardised datasets, so match that here
-        mf_values = extractor.extract(Xn if self.normalize else normalize(X))
+        mf_values = extractor.extract(X)
         mf_vector = np.array([mf_values[n] for n in mkr.feature_names], dtype=float)
 
         probabilities: dict[str, float] = {}

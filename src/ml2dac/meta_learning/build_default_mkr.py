@@ -28,6 +28,7 @@ from ml2dac.meta_learning.learning_phase import (
 )
 from ml2dac.meta_learning.meta_feature_extractor import (
     PAPER_EXTRACTOR_PARAMS,
+    PAPER_RAW_EXTRACTOR_PARAMS,
     MetaFeatureExtractor,
 )
 from ml2dac.meta_learning.mkr import DEFAULT_MKR_FILE, MetaKnowledgeRepository
@@ -71,16 +72,21 @@ def dataset_names(source: str, n_datasets: int = 60, seed: int = 0) -> list[str]
     return [name for name, _, _ in synthetic_meta_datasets(n_datasets, seed)]
 
 
-META_FEATURE_SETS = ("native", "paper")
+META_FEATURE_SETS = ("native", "native-raw", "paper", "paper-raw")
 
 
 def make_extractor(meta_features: str = "native") -> MetaFeatureExtractor:
-    """``native``: the library's 22 meta-features; ``paper``: pymfe statistical + general on
-    min-max scaled data, as in the SIGMOD '23 real-world experiment."""
+    """``native``: the library's 22 meta-features on standardised data; ``paper``: pymfe
+    statistical + general on min-max scaled data; ``*-raw``: the same on the data as given (as
+    in the SIGMOD '23 paper, where meta-features saw the scale of the data)."""
     if meta_features == "native":
         return MetaFeatureExtractor()
+    if meta_features == "native-raw":
+        return MetaFeatureExtractor(standardize=False)
     if meta_features == "paper":
         return MetaFeatureExtractor(**PAPER_EXTRACTOR_PARAMS)
+    if meta_features == "paper-raw":
+        return MetaFeatureExtractor(**PAPER_RAW_EXTRACTOR_PARAMS)
     raise ValueError(f"meta_features must be one of {META_FEATURE_SETS}")
 
 
@@ -143,7 +149,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--top-k", type=int, default=3, help="warmstarts per meta-dataset")
     parser.add_argument(
         "--meta-features", choices=META_FEATURE_SETS, default="native",
-        help="native (22 features) or paper (pymfe statistical + general, min-max scaled data)",
+        help="native (22 features) or paper (pymfe statistical + general); -raw: on unscaled data",
     )  # fmt: skip
     parser.add_argument(
         "--paper-settings", action="store_true",

@@ -124,7 +124,7 @@ class LearningPhase:
         best = max(finite, key=finite.get) if finite else cvis[0]
         return MetaDatasetRecord(
             name=name,
-            meta_features=[float(v) for v in extractor.extract_vector(Xn)],
+            meta_features=[float(v) for v in extractor.extract_vector(X)],
             best_cvi=best,
             warmstarts=warmstarts,
             cvi_ari_correlation={
