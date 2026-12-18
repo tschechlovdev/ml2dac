@@ -128,3 +128,16 @@ def test_limit_algorithms(labelled_csv):
     result = ML2DAC(seed=0).fit(X, n_trials=8, n_warmstarts=3, n_similar=1, limit_algorithms=True)
     allowed = {w["algorithm"] for w in result.warmstarts}
     assert allowed and {t.config["algorithm"] for t in result.optimization.trials} <= allowed
+
+
+def test_per_dataset_cvi_table(results):
+    df = summary.load(results)
+    table = summary.per_dataset_cvi_table(df, "raw")
+    assert list(table.index) == ["toy"]
+    row = table.loc["toy"]
+    assert row["ARI best"] >= row["ARI predicted"] - 1e-9
+    assert row["gap"] == pytest.approx(row["ARI best"] - row["ARI predicted"])
+    assert row["seeds predicted worse"].endswith("/2")
+    assert "Predicted vs. best CVI per dataset (raw" in (
+        summary.write_summary(df, results / "s2").read_text()
+    )
