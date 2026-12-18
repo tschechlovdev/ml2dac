@@ -153,25 +153,25 @@ def cop(X: np.ndarray, labels: np.ndarray) -> float:
 
 @_safe
 def coggins_jain(X: np.ndarray, labels: np.ndarray) -> float:
-    """Fisher-type scatter criterion ``trace(Sw^-1 Sb)`` in the spirit of Coggins & Jain.
+    """Coggins-Jain index as in the SIGMOD '23 implementation; higher is better.
 
-    Within-cluster scatter ``Sw`` and between-cluster scatter ``Sb`` are normalised by the
-    number of samples; a small ridge keeps ``Sw`` invertible. Higher is better.
+    For each cluster, the distance from its centroid to the nearest other centroid
+    (separation) is divided by the mean distance of its points to its centroid (compactness).
+    The index is the minimum of this ratio over all clusters.
     """
-    n, d = X.shape
-    mean = X.mean(axis=0)
-    Sw = np.zeros((d, d))
-    Sb = np.zeros((d, d))
-    for k in np.unique(labels):
-        Xk = X[labels == k]
-        ck = Xk.mean(axis=0)
-        diff = Xk - ck
-        Sw += diff.T @ diff
-        m = (ck - mean)[:, None]
-        Sb += Xk.shape[0] * (m @ m.T)
-    Sw = Sw / n + 1e-9 * np.eye(d)
-    Sb = Sb / n
-    return float(np.trace(np.linalg.solve(Sw, Sb)))
+    ks = np.unique(labels)
+    centroids = np.array([X[labels == k].mean(axis=0) for k in ks])
+    compactness = np.array(
+        [
+            np.linalg.norm(X[labels == k] - c, axis=1).mean()
+            for k, c in zip(ks, centroids, strict=True)
+        ]
+    )
+    dist = np.linalg.norm(centroids[:, None, :] - centroids[None, :, :], axis=2)
+    dist[dist == 0] = np.inf  # the centroid itself (as in the paper's implementation)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ratio = dist.min(axis=1) / compactness
+    return float(np.min(ratio))
 
 
 def dbcv(X: np.ndarray, labels: np.ndarray) -> float:
