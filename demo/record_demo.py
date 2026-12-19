@@ -218,7 +218,7 @@ def run_storyline(demo: Demo) -> None:
     demo.wait(6)
 
     # ---- scenario 2: zoo ------------------------------------------------------------
-    demo.title("2 · Zoo", "When the predicted CVI is not the best one.")
+    demo.title("2 · Zoo", "Can I trust the predicted CVI? Checking it without labels.")
     demo.title(None)
     demo.select("Dataset", "Zoo (UCI)")
     demo.settle()
@@ -230,16 +230,35 @@ def run_storyline(demo: Demo) -> None:
         demo.settle()
     demo.wait(2)
     run_and_show_results()
-    demo.caption("Meta-learning predicts the CVI COP: 2 clusters, ARI 0.40.")
-    demo.wait(5)
-    compare_cvis("DBCV would reach ARI 0.75 on the same data. This holds on all 5 seeds.", 8)
-    demo.caption("The user decides: select DBCV manually and run again.")
-    demo.click(sidebar.get_by_text("Manual selection"))
+    demo.caption("Meta-learning predicts the CVI COP: 2 clusters.")
+    demo.wait(4)
+    section = main.get_by_role("heading", name="CVI ranking & alternatives")
+    demo.scroll_to(section, "start")
+    demo.caption(
+        "The CVI ranking: COP is first, but only with probability 0.39, and the data lies "
+        "outside the meta-knowledge."
+    )
+    demo.wait(7)
+    demo.caption("Run ML2DAC with the next two CVIs of the ranking, in parallel.")
+    demo.click(main.get_by_role("button", name="Run alternatives"), pause=0.3)
+    main.get_by_text("Rank of each clustering").first.wait_for(state="attached", timeout=300_000)
     demo.settle()
-    demo.select("Internal CVI", "dbcv")
+    demo.scroll_to(section, "start")
+    demo.caption("COP and Calinski-Harabasz find the same 2 clusters; DBCV finds 12.")
+    demo.wait(6)
+    demo.scroll_to(main.get_by_text("Rank of each clustering").first, "center")
+    demo.caption(
+        "Agreement only 0.47, on all 5 seeds: without any labels, the CVI choice visibly matters."
+    )
+    demo.wait(7)
+    demo.scroll_to(section, "start")
+    demo.caption("Here we have labels to check: DBCV reaches ARI 0.75, COP 0.40.")
+    demo.wait(6)
+    demo.caption("Adopt the DBCV result with one click.")
+    demo.click(page.locator(".st-key-alt_use_dbcv button"), pause=0.3)
     demo.settle()
-    run_and_show_results()
-    demo.caption("With DBCV: ARI 0.75. The diagnostics made the better choice visible.")
+    demo.scroll_to(main.get_by_text("Best algorithm"), "center")
+    demo.caption("DBCV is now the result: ARI 0.75.")
     demo.wait(6)
 
     # outro
@@ -247,8 +266,9 @@ def run_storyline(demo: Demo) -> None:
     demo.title(
         "Takeaways",
         "Preprocessing matters (Wine: ARI 0.15 → 0.90) · meta-learning does not see every "
-        "step and its CVI choice can miss (Zoo: 0.40 vs. 0.75) · ML2DAC makes both visible, "
-        "in the UI and for LLM agents via MCP · github.com/tschechlovdev/ml2dac",
+        "step, and its CVI choice can be uncertain: ranking and alternatives show it without "
+        "labels (Zoo: 0.40 → 0.75) · in the UI and for LLM agents via MCP · "
+        "github.com/tschechlovdev/ml2dac",
         seconds=9,
     )
 
