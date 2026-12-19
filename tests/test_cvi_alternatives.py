@@ -54,3 +54,21 @@ def test_run_alternatives_without_labels(blobs, mkr):
     report = run_alternatives(blobs[0], mkr, ["silhouette"], seed=0, n_jobs=1, **FIT)
     assert report.ari_truth is None
     assert report.alternatives[0].n_clusters >= 2
+
+
+def test_cross_ranks_use_noise_weighting_of_the_search(blobs, mkr):
+    from ml2dac.clustering_cs.evaluation import search_score
+    from ml2dac.cvis import CVIHandler
+
+    X, _ = blobs
+    labels = ML2DAC(mkr, seed=0, normalize=False).fit(X, cvi="silhouette", **FIT).labels.copy()
+    noisy = labels.copy()
+    noisy[::3] = -1
+    handler = CVIHandler()
+    plain = handler.score("dbcv", X, noisy)
+    assert search_score(handler, "dbcv", X, noisy) == pytest.approx(
+        plain * (1 - np.mean(noisy == -1))
+    )
+    assert search_score(handler, "calinski_harabasz", X, noisy) == pytest.approx(
+        handler.score("calinski_harabasz", X, noisy)
+    )
