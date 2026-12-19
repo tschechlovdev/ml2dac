@@ -256,5 +256,28 @@ def test_example_dataset_with_ground_truth_and_cvi_comparison(at: AppTest) -> No
     assert not at.exception, [e.value for e in at.exception]
     outcomes = at.session_state["cvi_comparison"]["outcomes"]
     assert len(outcomes) == 7 and sum(o.predicted for o in outcomes) == 1
-    tables = [df.value for df in at.tabs[2].dataframe if "CVI" in df.value.columns]
+    tables = [df.value for df in at.tabs[2].dataframe if "ARI" in df.value.columns]
     assert any("(predicted)" in str(v) for v in tables[0]["CVI"])
+
+
+def test_cvi_ranking_and_alternatives(at: AppTest) -> None:
+    at.sidebar.radio(key="data_source").set_value("Example dataset (real data)").run()
+    at.sidebar.selectbox(key="example").select("iris").run()
+    at.sidebar.slider(key="n_trials").set_value(5).run()
+    at.sidebar.button(key="run_button").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    used = at.session_state["ml2dac_run"]["result"].cvi
+    ranking = next(df.value for df in at.tabs[2].dataframe if "probability" in df.value.columns)
+    assert len(ranking) == 7 and any(f"{used} (used)" == v for v in ranking["CVI"])
+    chosen = at.multiselect(key="alt_cvis").value
+    assert 1 <= len(chosen) <= 3 and used not in chosen
+    at.multiselect(key="alt_cvis").set_value(chosen[:1]).run()
+    at.button(key="alt_button").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    report = at.session_state["cvi_alternatives"]["report"]
+    assert [a.cvi for a in report.alternatives] == [used, chosen[0]]
+    assert report.ari_truth is not None
+    at.button(key=f"alt_use_{chosen[0]}").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert at.session_state["ml2dac_run"]["result"].cvi == chosen[0]
+    assert at.session_state["cvi_alternatives"]["used"] == chosen[0]

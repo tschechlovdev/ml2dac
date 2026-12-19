@@ -221,3 +221,22 @@ def cvi_ari_figure(outcomes) -> go.Figure:
         margin={"l": 0, "r": 0, "t": 40, "b": 0},
     )
     return fig
+
+
+def agreement_figure(agreement: pd.DataFrame) -> go.Figure:
+    """ARI between the clusterings of different CVIs (1 = identical partitions)."""
+    fig = px.imshow(
+        agreement.astype(float).round(2),
+        text_auto=True,
+        zmin=0,
+        zmax=1,
+        color_continuous_scale="Blues",
+        aspect="auto",
+    )
+    fig.update_layout(
+        title="Agreement between the clusterings (ARI)",
+        coloraxis_showscale=False,
+        height=120 + 70 * len(agreement),
+        margin={"l": 0, "r": 0, "t": 40, "b": 0},
+    )
+    return fig

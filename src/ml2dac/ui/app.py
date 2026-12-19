@@ -22,6 +22,8 @@ from ml2dac.meta_learning import (
     NoValidClusteringError,
     explain_meta_learning,
     meta_feature_shift,
+    rank_cvis,
+    run_alternatives,
 )
 from ml2dac.optimizers import TrialRecord
 from ml2dac.preprocessing import (
@@ -54,6 +56,7 @@ from ml2dac.ui.data_generator import (
     read_uploaded_dataframe,
 )
 from ml2dac.ui.visualizations import (
+    agreement_figure,
     benchmark_table,
     convergence_figure,
     cvi_ari_figure,
@@ -560,6 +563,94 @@ def _stage_labels(data: dict, prep: PreprocessingResult) -> list[np.ndarray | No
     return [None] * len(prep.stages)
 
 
+def render_cvi_alternatives(run: dict, settings: dict, dims: int) -> None:
+    """Ranking of the CVIs by meta-learning and side-by-side runs with other CVIs (no labels
+    needed)."""
+    st.divider()
+    st.subheader("CVI ranking & alternatives")
+    st.caption(
+        "Meta-learning ranks the CVIs by the probability of its classifier. Run ML2DAC with "
+        "other CVIs (in parallel, same settings) to see whether the choice matters: the "
+        "agreement between the clusterings needs no labels."
+    )
+    result, X = run["result"], run["X"]
+    ranking = rank_cvis(X, load_mkr())
+    table = pd.DataFrame(
+        {
+            "rank": range(1, len(ranking.entries) + 1),
+            "CVI": [f"{c} (used)" if c == result.cvi else c for c, _ in ranking.entries],
+            "probability": [round(p, 2) for _, p in ranking.entries],
+        }
+    )
+    left, right = st.columns([2, 3])
+    left.dataframe(table, hide_index=True, width="stretch")
+    notes = []
+    if ranking.near_tie:
+        (a, pa), (b, pb) = ranking.entries[:2]
+        notes.append(f"{a} and {b} are almost tied ({pa:.2f} vs. {pb:.2f}).")
+    if ranking.entries[0][1] < 0.5:
+        notes.append(f"Even the top CVI has a probability below 0.5 ({ranking.entries[0][1]:.2f}).")
+    if ranking.out_of_distribution:
+        notes.append("The data lies outside the meta-knowledge.")
+    if notes:
+        right.warning("The CVI choice is uncertain: " + " ".join(md_escape(n) for n in notes))
+    options = [c for c in INTERNAL_CVIS if c != result.cvi]
+    chosen = right.multiselect(
+        "Compare with", options, default=ranking.next_after(result.cvi, 2),
+        max_selections=3, key="alt_cvis",
+    )  # fmt: skip
+    if right.button("Run alternatives", key="alt_button", disabled=not chosen):
+        with st.spinner(f"Running ML2DAC with {len(chosen)} other CVI(s) in parallel ..."):
+            report = run_alternatives(
+                X, load_mkr(), chosen, seed=settings["seed"], optimizer=settings["optimizer"],
+                existing={result.cvi: result}, y=run["y"], n_trials=settings["n_trials"],
+                n_warmstarts=settings["n_warmstarts"], algorithms=settings["algorithms"],
+                max_clusters=settings["max_clusters"],
+            )  # fmt: skip
+        st.session_state["cvi_alternatives"] = {
+            "plan": run["preprocessing"],
+            "used": result.cvi,
+            "report": report,
+        }
+    stored = st.session_state.get("cvi_alternatives")
+    if stored is None or stored["plan"] != run["preprocessing"] or stored["used"] != result.cvi:
+        return
+    report = stored["report"]
+    columns = st.columns(len(report.alternatives))
+    for col, alt in zip(columns, report.alternatives, strict=True):
+        title = f"{alt.cvi} (used)" if alt.cvi == result.cvi else alt.cvi
+        col.markdown(f"**{md_escape(title)}**")
+        if alt.result is None:
+            col.info("No valid clustering.")
+            continue
+        col.caption(f"{md_escape(alt.algorithm)} · {alt.n_clusters} clusters")
+        if report.ari_truth is not None:
+            col.metric("ARI vs. ground truth", f"{report.ari_truth[alt.cvi]:.2f}")
+        col.plotly_chart(
+            scatter_figure(X, alt.labels, alt.cvi, dims), width="stretch",
+            key=f"alt_scatter_{alt.cvi}",
+        )  # fmt: skip
+        if alt.cvi != result.cvi and col.button("Use this result", key=f"alt_use_{alt.cvi}"):
+            st.session_state["ml2dac_run"] = {**run, "result": alt.result, "comparison": None}
+            st.session_state["cvi_alternatives"] = {**stored, "used": alt.cvi}
+            st.rerun()
+    left, right = st.columns(2)
+    left.plotly_chart(agreement_figure(report.agreement), width="stretch", key="alt_agreement")
+    right.markdown("**Rank of each clustering by every CVI** (1 = best by that CVI)")
+    ranks = report.cross_ranks.map(lambda v: "–" if pd.isna(v) else str(int(v)))
+    right.dataframe(ranks, width="stretch")
+    right.caption(
+        "Rows: clustering found with that CVI. Columns: the CVI that judges. "
+        "– means the CVI is undefined for that clustering (e.g. a singleton cluster)."
+    )
+    off_diagonal = report.agreement.where(~np.eye(len(report.agreement), dtype=bool))
+    if off_diagonal.notna().any().any() and off_diagonal.min().min() < 0.5:
+        st.info(
+            "The CVIs lead to clearly different clusterings: the choice of CVI matters for this "
+            "data. Without labels, the ranks show which clustering each CVI prefers."
+        )
+
+
 def render_cvi_comparison(run: dict, settings: dict, dims: int) -> None:
     """Run ML2DAC once per CVI on the same data and compare against ground truth."""
     st.divider()
@@ -730,14 +821,12 @@ def render_results_tab(
     left, right = st.columns(2)
     left.plotly_chart(scatter_figure(X, result.labels, "Predicted clusters", dims), width="stretch")
     right.plotly_chart(convergence_figure(result.history, result.cvi), width="stretch")
-    if result.cvi_probabilities:
-        st.markdown("**CVI prediction probabilities**")
-        st.bar_chart(result.cvi_probabilities)
     with st.expander("Optimization history"):
         history = result.history.copy()
         history["params"] = history["params"].astype(str)
         st.dataframe(history, width="stretch")
     if not stale:
+        render_cvi_alternatives(run, settings, dims)
         render_cvi_comparison(run, settings, dims)
         render_stage_comparison(run, prep, data, settings, dims)
 
