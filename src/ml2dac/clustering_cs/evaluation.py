@@ -26,6 +26,18 @@ MAX_CLUSTER_SHARE = 0.95
 NOISE_WEIGHTED_CVIS = frozenset({"silhouette", "dbcv"})
 
 
+def search_score(handler: CVIHandler, cvi: str, X: np.ndarray, labels: np.ndarray) -> float:
+    """The score the search optimizes: direction-normalised CVI, noise-weighted for the CVIs in
+    :data:`NOISE_WEIGHTED_CVIS`; ``nan`` if the CVI is undefined for ``labels``."""
+    try:
+        score = float(handler.score(cvi, X, labels))
+    except Exception:  # noqa: BLE001 - a failing CVI must not abort the search
+        return float("nan")
+    if cvi in NOISE_WEIGHTED_CVIS:
+        score *= 1.0 - float(np.mean(labels == -1))
+    return score
+
+
 @dataclass
 class Evaluation:
     config: Config
@@ -80,12 +92,7 @@ class ClusteringEvaluator:
                 and n_clusters <= self.space.max_clusters
                 and largest_share <= MAX_CLUSTER_SHARE
             ):
-                try:
-                    score = float(self.handler.score(self.cvi, self.X, labels))
-                except Exception:  # noqa: BLE001 - a failing CVI must not abort the search
-                    score = float("nan")
-                if self.cvi in NOISE_WEIGHTED_CVIS:
-                    score *= 1.0 - noise_fraction
+                score = search_score(self.handler, self.cvi, self.X, labels)
             valid = bool(np.isfinite(score))
             result = Evaluation(
                 config, float(score) if valid else FAILURE_SCORE, valid, runtime, n_clusters, labels

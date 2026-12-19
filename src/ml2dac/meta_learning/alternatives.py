@@ -4,7 +4,8 @@ The CVI classifier's probabilities give a ranking. Running ML2DAC once more with
 of that ranking (in parallel) shows whether the choice of CVI matters for this dataset:
 
 - *agreement*: ARI between the clusterings of the different CVIs (no ground truth needed);
-- *cross ranks*: how every CVI ranks the clusterings of all CVIs (1 = best by that CVI);
+- *cross ranks*: how every CVI ranks the clusterings of all CVIs (1 = best by that CVI), with
+  the same noise weighting as the search;
 - optionally, given known labels, the ARI against the ground truth.
 """
 
@@ -19,6 +20,7 @@ import pandas as pd
 from joblib import Parallel, delayed
 from sklearn.metrics import adjusted_rand_score
 
+from ml2dac.clustering_cs.evaluation import search_score
 from ml2dac.cvis import CVIHandler
 from ml2dac.meta_learning.application_phase import ML2DAC, ML2DACResult, NoValidClusteringError
 from ml2dac.meta_learning.explain import explain_meta_learning
@@ -132,7 +134,7 @@ def run_alternatives(
             continue
         Xn = a.result.X_normalized
         for c in names:
-            scores.loc[a.cvi, c] = handler.score(c, Xn, a.labels)
+            scores.loc[a.cvi, c] = search_score(handler, c, Xn, a.labels)
     cross_ranks = scores.rank(ascending=False, method="min")
 
     ari_truth = None
