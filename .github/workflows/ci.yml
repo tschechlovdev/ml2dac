@@ -38,5 +38,5 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
           cache-dependency-path: pyproject.toml
-      - run: pip install -e ".[dev,ui]"
+      - run: pip install -e ".[dev,ui,mcp]"
       - run: pytest --cov=ml2dac --cov-report=term-missing:skip-covered

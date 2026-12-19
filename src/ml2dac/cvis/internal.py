@@ -9,25 +9,44 @@ as many clusters as samples, non-finite values, or a numerical failure) instead 
 from __future__ import annotations
 
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 import numpy as np
 from sklearn import metrics
 from sklearn.metrics import pairwise_distances
 
 NOISE_LABEL = -1
-#: Indices that need an ``n x n`` distance matrix are evaluated on a fixed random subsample
-#: above this size to keep memory (``8 n^2`` bytes) bounded.
+#: Indices that need an ``n x n`` distance matrix (Dunn, COP, DBCV) are evaluated on a fixed
+#: random subsample above this size to keep memory (``8 n^2`` bytes) bounded. This protects
+#: the UI and the application phase against large uploads; the learning phase can lift it
+#: with :func:`pairwise_sample_limit`.
 MAX_PAIRWISE_SAMPLES = 5000
 #: Silhouette is computed on a random subsample above this size (runtime is quadratic).
 MAX_SILHOUETTE_SAMPLES = 10000
 
+_DEFAULT = object()
+_pairwise_limit: ContextVar[object] = ContextVar("pairwise_limit", default=_DEFAULT)
+
+
+@contextmanager
+def pairwise_sample_limit(limit: int | None) -> Iterator[None]:
+    """Temporarily set the subsample size of pairwise CVIs (``None``: use all points)."""
+    token = _pairwise_limit.set(limit)
+    try:
+        yield
+    finally:
+        _pairwise_limit.reset(token)
+
 
 def _subsample(X: np.ndarray, labels: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Deterministic random subsample of at most ``MAX_PAIRWISE_SAMPLES`` points."""
-    if X.shape[0] <= MAX_PAIRWISE_SAMPLES:
+    limit = _pairwise_limit.get()
+    limit = MAX_PAIRWISE_SAMPLES if limit is _DEFAULT else limit
+    if limit is None or X.shape[0] <= limit:
         return X, labels
-    idx = np.random.default_rng(0).choice(X.shape[0], MAX_PAIRWISE_SAMPLES, replace=False)
+    idx = np.random.default_rng(0).choice(X.shape[0], limit, replace=False)
     _, labels = np.unique(labels[idx], return_inverse=True)
     return X[idx], labels
 
@@ -64,7 +83,13 @@ def _safe(
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 value = float(func(*prepared))
-        except (ValueError, FloatingPointError, np.linalg.LinAlgError, ZeroDivisionError):
+        except (
+            ValueError,
+            FloatingPointError,
+            np.linalg.LinAlgError,
+            ZeroDivisionError,
+            MemoryError,
+        ):
             return float("nan")
         return value if np.isfinite(value) else float("nan")
 
@@ -128,25 +153,25 @@ def cop(X: np.ndarray, labels: np.ndarray) -> float:
 
 @_safe
 def coggins_jain(X: np.ndarray, labels: np.ndarray) -> float:
-    """Fisher-type scatter criterion ``trace(Sw^-1 Sb)`` in the spirit of Coggins & Jain.
+    """Coggins-Jain index as in the SIGMOD '23 implementation; higher is better.
 
-    Within-cluster scatter ``Sw`` and between-cluster scatter ``Sb`` are normalised by the
-    number of samples; a small ridge keeps ``Sw`` invertible. Higher is better.
+    For each cluster, the distance from its centroid to the nearest other centroid
+    (separation) is divided by the mean distance of its points to its centroid (compactness).
+    The index is the minimum of this ratio over all clusters.
     """
-    n, d = X.shape
-    mean = X.mean(axis=0)
-    Sw = np.zeros((d, d))
-    Sb = np.zeros((d, d))
-    for k in np.unique(labels):
-        Xk = X[labels == k]
-        ck = Xk.mean(axis=0)
-        diff = Xk - ck
-        Sw += diff.T @ diff
-        m = (ck - mean)[:, None]
-        Sb += Xk.shape[0] * (m @ m.T)
-    Sw = Sw / n + 1e-9 * np.eye(d)
-    Sb = Sb / n
-    return float(np.trace(np.linalg.solve(Sw, Sb)))
+    ks = np.unique(labels)
+    centroids = np.array([X[labels == k].mean(axis=0) for k in ks])
+    compactness = np.array(
+        [
+            np.linalg.norm(X[labels == k] - c, axis=1).mean()
+            for k, c in zip(ks, centroids, strict=True)
+        ]
+    )
+    dist = np.linalg.norm(centroids[:, None, :] - centroids[None, :, :], axis=2)
+    dist[dist == 0] = np.inf  # the centroid itself (as in the paper's implementation)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ratio = dist.min(axis=1) / compactness
+    return float(np.min(ratio))
 
 
 def dbcv(X: np.ndarray, labels: np.ndarray) -> float:

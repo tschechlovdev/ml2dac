@@ -200,3 +200,43 @@ def meta_shift_figure(shift: pd.DataFrame, top: int = 8, clip: float = 5.0) -> g
         margin={"l": 0, "r": 0, "t": 40, "b": 0},
     )
     return fig
+
+
+def cvi_ari_figure(outcomes) -> go.Figure:
+    """ARI per CVI (one ML2DAC run each); the predicted CVI is highlighted."""
+    names = [o.cvi for o in outcomes]
+    fig = go.Figure(
+        go.Bar(
+            x=names,
+            y=[0.0 if o.ari is None else o.ari for o in outcomes],
+            marker_color=["#d62728" if o.predicted else "#1f77b4" for o in outcomes],
+            text=["predicted" if o.predicted else "" for o in outcomes],
+            textposition="outside",
+        )
+    )
+    fig.update_layout(
+        title="ARI per CVI (red: predicted by meta-learning)",
+        yaxis_title="ARI",
+        yaxis_range=[min(0.0, min((o.ari or 0.0) for o in outcomes)), 1.05],
+        margin={"l": 0, "r": 0, "t": 40, "b": 0},
+    )
+    return fig
+
+
+def agreement_figure(agreement: pd.DataFrame) -> go.Figure:
+    """ARI between the clusterings of different CVIs (1 = identical partitions)."""
+    fig = px.imshow(
+        agreement.astype(float).round(2),
+        text_auto=True,
+        zmin=0,
+        zmax=1,
+        color_continuous_scale="Blues",
+        aspect="auto",
+    )
+    fig.update_layout(
+        title="Agreement between the clusterings (ARI)",
+        coloraxis_showscale=False,
+        height=120 + 70 * len(agreement),
+        margin={"l": 0, "r": 0, "t": 40, "b": 0},
+    )
+    return fig

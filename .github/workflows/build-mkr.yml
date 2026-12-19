@@ -1,0 +1,181 @@
+name: Build MKR
+
+# Manually triggered: rebuilds a meta-knowledge repository in parallel shards (one job per
+# meta-dataset), merges them and pushes the result to a new branch `mkr/<source>-<run id>`,
+# from which a pull request can be opened. Nothing is pushed to `main`.
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: "Meta-datasets: paper (78 datasets of the SIGMOD '23 paper) or synthetic"
+        default: "paper"
+        type: choice
+        options: [paper, synthetic]
+      n_configs:
+        description: "Configurations (or optimizer trials) per meta-dataset (paper: 100)"
+        default: "100"
+      strategy:
+        description: "random configurations, or optimize ARI with Optuna TPE (paper)"
+        default: "optimize"
+        type: choice
+        options: [optimize, random]
+      warmstarts_by:
+        description: "Warmstarts: top configurations by ARI (paper) or per CVI"
+        default: "ari"
+        type: choice
+        options: [ari, cvi]
+      max_clusters:
+        description: "Cap of the cluster-count range (paper search space: 200)"
+        default: "200"
+      meta_features:
+        description: "native (22) or paper (pymfe statistical + general); -raw: unscaled data"
+        default: "native"
+        type: choice
+        options: [native, native-raw, paper, paper-raw]
+      top_k:
+        description: "Warmstart configurations stored per meta-dataset (paper: 50)"
+        default: "50"
+      cvi_max_samples:
+        description: "Subsample size for Dunn/COP/DBCV (0 = all points, as in the paper)"
+        default: "0"
+      name_filter:
+        description: "Only rebuild meta-datasets whose name contains this text (empty = all)"
+        default: ""
+      reuse_run:
+        description: "Run id whose shards are reused for all meta-datasets not rebuilt here"
+        default: ""
+      out:
+        description: "Target file in the repository"
+        default: "src/ml2dac/data/paper_mkr.json.gz"
+
+permissions:
+  contents: read
+
+jobs:
+  names:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e .
+      - id: list
+        env:
+          SOURCE: ${{ inputs.source }}
+          FILTER: ${{ inputs.name_filter }}
+        run: |
+          names=$(ml2dac-build-mkr --source "$SOURCE" --list)
+          if [ -n "$FILTER" ]; then
+            names=$(echo "$names" | jq -c --arg f "$FILTER" 'map(select(contains($f)))')
+          fi
+          echo "list=$names" >> "$GITHUB_OUTPUT"
+
+  shard:
+    needs: names
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        name: ${{ fromJson(needs.names.outputs.list) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e .
+      - id: key
+        env:
+          NAME: ${{ matrix.name }}
+        run: echo "key=$(echo "$NAME" | tr '=.' '__')" >> "$GITHUB_OUTPUT"
+      - name: Learn meta-dataset
+        env:
+          SOURCE: ${{ inputs.source }}
+          NAME: ${{ matrix.name }}
+          N_CONFIGS: ${{ inputs.n_configs }}
+          MAX_CLUSTERS: ${{ inputs.max_clusters }}
+          CVI_MAX_SAMPLES: ${{ inputs.cvi_max_samples }}
+          STRATEGY: ${{ inputs.strategy }}
+          WARMSTARTS_BY: ${{ inputs.warmstarts_by }}
+          TOP_K: ${{ inputs.top_k }}
+          META_FEATURES: ${{ inputs.meta_features }}
+          KEY: ${{ steps.key.outputs.key }}
+        run: |
+          ml2dac-build-mkr --source "$SOURCE" --names "$NAME" --n-configs "$N_CONFIGS" \
+            --max-clusters "$MAX_CLUSTERS" --cvi-max-samples "$CVI_MAX_SAMPLES" \
+            --strategy "$STRATEGY" --warmstarts-by "$WARMSTARTS_BY" --top-k "$TOP_K" \
+            --meta-features "$META_FEATURES" \
+            --out "shards/$KEY.json.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shard-${{ steps.key.outputs.key }}
+          path: shards/
+
+  merge:
+    needs: shard
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # push the result to a new branch (never to main)
+      actions: read  # download shards of an earlier run (reuse_run)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e .
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: shard-*
+          path: shards
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        if: inputs.reuse_run != ''
+        with:
+          pattern: shard-*
+          path: reused
+          merge-multiple: true
+          run-id: ${{ inputs.reuse_run }}
+          github-token: ${{ github.token }}
+      - name: Add reused shards (shards built in this run take precedence)
+        if: inputs.reuse_run != ''
+        run: |
+          cp -n reused/*.json.gz shards/
+          echo "reused: $(ls reused | wc -l) available, total shards: $(ls shards | wc -l)"
+      - name: Merge shards
+        env:
+          OUT: ${{ inputs.out }}
+        run: ml2dac-build-mkr --merge shards/*.json.gz --out "$OUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mkr
+          path: ${{ inputs.out }}
+      - name: Push to a new branch
+        env:
+          OUT: ${{ inputs.out }}
+          BRANCH: mkr/${{ inputs.source }}-${{ github.run_id }}
+          SOURCE: ${{ inputs.source }}
+          N_CONFIGS: ${{ inputs.n_configs }}
+          MAX_CLUSTERS: ${{ inputs.max_clusters }}
+          CVI_MAX_SAMPLES: ${{ inputs.cvi_max_samples }}
+          STRATEGY: ${{ inputs.strategy }}
+          WARMSTARTS_BY: ${{ inputs.warmstarts_by }}
+          TOP_K: ${{ inputs.top_k }}
+          META_FEATURES: ${{ inputs.meta_features }}
+          FILTER: ${{ inputs.name_filter }}
+          REUSE: ${{ inputs.reuse_run }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add "$OUT"
+          git commit -m "Build $SOURCE MKR (n_configs=$N_CONFIGS, max_clusters=$MAX_CLUSTERS, cvi_max_samples=$CVI_MAX_SAMPLES, strategy=$STRATEGY, warmstarts_by=$WARMSTARTS_BY, top_k=$TOP_K, meta_features=$META_FEATURES, rebuilt='$FILTER', reused run '$REUSE', run ${{ github.run_id }})"
+          git push origin "$BRANCH"

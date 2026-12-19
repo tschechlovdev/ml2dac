@@ -16,10 +16,26 @@ FAILURE_SCORE = -1e6
 #: with more clusters than the search space's ``max_clusters`` (also for DBSCAN, MeanShift and
 #: Affinity Propagation, which have no cluster-count parameter).
 MAX_NOISE_FRACTION = 0.5
+#: Clusterings in which one cluster holds more than this fraction of all points are degenerate
+#: (e.g. one giant cluster plus a few isolated outliers) and rejected. Several internal CVIs
+#: (silhouette, Davies-Bouldin, Dunn, COP) otherwise prefer such solutions on real data.
+MAX_CLUSTER_SHARE = 0.95
 #: Bounded CVIs whose score is weighted by the fraction of non-noise points. Noise points
 #: contribute 0, like singleton clusters in the silhouette and like noise in the original
 #: DBCV definition (Moulavi et al., 2014). Without this, mostly-noise clusterings score well.
 NOISE_WEIGHTED_CVIS = frozenset({"silhouette", "dbcv"})
+
+
+def search_score(handler: CVIHandler, cvi: str, X: np.ndarray, labels: np.ndarray) -> float:
+    """The score the search optimizes: direction-normalised CVI, noise-weighted for the CVIs in
+    :data:`NOISE_WEIGHTED_CVIS`; ``nan`` if the CVI is undefined for ``labels``."""
+    try:
+        score = float(handler.score(cvi, X, labels))
+    except Exception:  # noqa: BLE001 - a failing CVI must not abort the search
+        return float("nan")
+    if cvi in NOISE_WEIGHTED_CVIS:
+        score *= 1.0 - float(np.mean(labels == -1))
+    return score
 
 
 @dataclass
@@ -67,15 +83,16 @@ class ClusteringEvaluator:
             result = Evaluation(config, FAILURE_SCORE, False, runtime, 0, np.full(len(self.X), -1))
         else:
             noise_fraction = float(np.mean(labels == -1))
-            n_clusters = len(np.unique(labels[labels != -1]))
+            sizes = np.unique(labels[labels != -1], return_counts=True)[1]
+            n_clusters = len(sizes)
+            largest_share = float(sizes.max()) / len(labels) if n_clusters else 1.0
             score = float("nan")
-            if noise_fraction <= MAX_NOISE_FRACTION and n_clusters <= self.space.max_clusters:
-                try:
-                    score = float(self.handler.score(self.cvi, self.X, labels))
-                except Exception:  # noqa: BLE001 - a failing CVI must not abort the search
-                    score = float("nan")
-                if self.cvi in NOISE_WEIGHTED_CVIS:
-                    score *= 1.0 - noise_fraction
+            if (
+                noise_fraction <= MAX_NOISE_FRACTION
+                and n_clusters <= self.space.max_clusters
+                and largest_share <= MAX_CLUSTER_SHARE
+            ):
+                score = search_score(self.handler, self.cvi, self.X, labels)
             valid = bool(np.isfinite(score))
             result = Evaluation(
                 config, float(score) if valid else FAILURE_SCORE, valid, runtime, n_clusters, labels

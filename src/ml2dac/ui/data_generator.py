@@ -197,3 +197,53 @@ def read_uploaded_dataframe(content: bytes, max_rows: int = 100_000) -> pd.DataF
     if df.columns.duplicated().any():
         raise ValueError("Column names must be unique")
     return df.replace([np.inf, -np.inf], np.nan)
+
+
+@dataclass(frozen=True)
+class ExampleInfo:
+    label: str
+    loader: str
+    description: str
+
+
+#: Small real-world datasets bundled with scikit-learn (no download, no network). Labels are the
+#: known classes and are only used for evaluation (ARI), never by ML2DAC.
+EXAMPLES: dict[str, ExampleInfo] = {
+    "wine": ExampleInfo(
+        "Wine (UCI)",
+        "load_wine",
+        "178 wines, 13 chemical measurements in very different units, 3 cultivars.",
+    ),
+    "breast_cancer": ExampleInfo(
+        "Breast cancer Wisconsin, diagnostic (UCI)",
+        "load_breast_cancer",
+        "569 tumours, 30 cell-nucleus features, benign vs. malignant.",
+    ),
+    "iris": ExampleInfo(
+        "Iris (UCI)",
+        "load_iris",
+        "150 flowers, 4 measurements in cm, 3 species.",
+    ),
+    "zoo": ExampleInfo(
+        "Zoo (UCI)",
+        "load_zoo",
+        "101 animals, 15 yes/no attributes and the number of legs, 7 animal types.",
+    ),
+}
+EXAMPLE_SOURCE = (
+    "UCI Machine Learning Repository (CC BY 4.0), as shipped with scikit-learn "
+    "(sklearn.datasets) or with ml2dac (Zoo)."
+)
+
+
+def load_example(name: str) -> tuple[pd.DataFrame, np.ndarray]:
+    """Features as a DataFrame and the known classes of an example dataset."""
+    from sklearn import datasets
+
+    if name not in EXAMPLES:
+        raise ValueError(f"Unknown example '{name}'. Choose from {list(EXAMPLES)}.")
+    from ml2dac.utils import datasets as own
+
+    loader = getattr(datasets, EXAMPLES[name].loader, None) or getattr(own, EXAMPLES[name].loader)
+    bunch = loader(as_frame=True)
+    return bunch.data.reset_index(drop=True), bunch.target.to_numpy()

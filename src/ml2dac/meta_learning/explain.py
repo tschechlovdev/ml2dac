@@ -18,7 +18,6 @@ import pandas as pd
 from ml2dac.clustering_cs.config_space import Config
 from ml2dac.meta_learning.meta_feature_extractor import MetaFeatureExtractor
 from ml2dac.meta_learning.mkr import MetaKnowledgeRepository
-from ml2dac.utils import normalize
 
 
 @dataclass
@@ -57,7 +56,7 @@ def explain_meta_learning(
     X = np.asarray(X, dtype=float)
     if X.ndim != 2 or len(X) < 2 or not np.all(np.isfinite(X)):
         raise ValueError("X must be a finite 2D array with at least 2 rows")
-    values = MetaFeatureExtractor(**mkr.extractor_params).extract(normalize(X))
+    values = MetaFeatureExtractor(**mkr.extractor_params).extract(X)
     vector = np.array([values[n] for n in mkr.feature_names], dtype=float)
     predicted, probabilities = mkr.predict_cvi(vector)
     neighbours = [(r.name, d) for r, d in mkr.nearest(vector, n_similar)]

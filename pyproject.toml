@@ -28,6 +28,12 @@ ui = [
 demo = [
     "playwright>=1.40.0",
 ]
+mcp = [
+    "mcp>=2.3.0",
+]
+paper = [
+    "matplotlib>=3.8.0",
+]
 smac = [
     "smac>=2.2.0",
     "ConfigSpace>=1.0.0",
@@ -40,6 +46,7 @@ dev = [
 
 [project.scripts]
 ml2dac-ui = "ml2dac.ui.cli:main"
+ml2dac-mcp = "ml2dac.mcp.server:main"
 ml2dac-build-mkr = "ml2dac.meta_learning.build_default_mkr:main"
 
 [tool.hatch.build.targets.wheel]

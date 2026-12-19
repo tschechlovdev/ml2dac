@@ -68,6 +68,8 @@ pytest                     # full suite; `-m "not slow"` for a quick loop
 - Regenerate the default MKR (`ml2dac-build-mkr`) only when a pull request is about that, and
   document the command and parameters.
 - Report negative or unexpected results honestly; do not tune the demo to hide weaknesses.
+- Numbers in the paper come from the **Paper experiments** workflow (all datasets, all
+  seeds), never from a single hand-picked run.
 
 ## Demo principles
 
@@ -108,7 +110,8 @@ src/ml2dac/
 ├── meta_learning/   meta-features, MKR, learning phase, application phase (ML2DAC)
 ├── optimizers/      Optuna, random search, SMAC behind one interface
 ├── preprocessing/   manual, transparent preprocessing pipeline with step reports
-├── experiments/     warm- vs. cold-start benchmark
+├── mcp/             MCP server for agents (ml2dac-mcp); same security rules as the UI
+├── experiments/     warm- vs. cold-start benchmark, paper grid (real_world, summary)
 ├── ui/              Streamlit app, Plotly figures, dataset generators
 └── data/            pre-built default MKR
 tests/               pytest suite (unit, integration, UI via streamlit.testing)
@@ -117,6 +120,7 @@ tests/               pytest suite (unit, integration, UI via streamlit.testing)
 Useful commands:
 
 ```bash
-pip install -e ".[dev,ui]"   # library + tests + UI
-ml2dac-ui                    # start the UI on 127.0.0.1:8501
+pip install -e ".[dev,ui,mcp]"   # library + tests + UI + MCP server
+ml2dac-ui                        # start the UI on 127.0.0.1:8501
+ml2dac-mcp                       # MCP server (stdio) for agents
 ```

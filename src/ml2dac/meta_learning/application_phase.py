@@ -101,12 +101,14 @@ class ML2DAC:
         n_similar: int = 3,
         time_limit: float | None = None,
         callback: Callable[[TrialRecord], None] | None = None,
+        limit_algorithms: bool = False,
     ) -> ML2DACResult:
         """Search for the best clustering of ``X``.
 
         ``n_warmstarts=0`` gives a cold start (plain optimization without meta-learning of
         configurations). ``cvi="auto"`` predicts the CVI with the MKR. ``callback`` receives every
-        finished trial (for progress reporting).
+        finished trial (for progress reporting). ``limit_algorithms=True`` restricts the search
+        space to the algorithms of the warmstart configurations (``limit_cs`` in the paper).
         """
         X = np.asarray(X, dtype=float)
         if X.ndim != 2 or X.shape[0] < 10:
@@ -124,7 +126,7 @@ class ML2DAC:
         mkr = self._get_mkr()
         extractor = MetaFeatureExtractor(**mkr.extractor_params)
         # the MKR stores meta-features of standardised datasets, so match that here
-        mf_values = extractor.extract(Xn if self.normalize else normalize(X))
+        mf_values = extractor.extract(X)
         mf_vector = np.array([mf_values[n] for n in mkr.feature_names], dtype=float)
 
         probabilities: dict[str, float] = {}
@@ -134,6 +136,9 @@ class ML2DAC:
 
         space = SearchSpace(max_clusters or default_max_clusters(len(Xn)), algorithms)
         warmstarts, similar = mkr.select_warmstarts(mf_vector, cvi, n_warmstarts, n_similar)
+        if limit_algorithms and warmstarts:
+            used = {w["algorithm"] for w in warmstarts}
+            space = SearchSpace(space.max_clusters, [a for a in space.algorithms if a in used])
 
         evaluator = ClusteringEvaluator(Xn, space, cvi=cvi, seed=self.seed)
         optimizer = make_optimizer(self.optimizer_name, space, self.seed)
