@@ -41,6 +41,7 @@ from ml2dac.ui.data_generator import (
     make_messy,
     read_uploaded_dataframe,
 )
+from ml2dac.utils.datasets import load_zoo
 
 DATA_DIR_ENV = "ML2DAC_MCP_DATA_DIR"
 MAX_FILE_BYTES = 50 * 1024 * 1024  # same as the UI upload limit
@@ -49,7 +50,7 @@ MAX_ITEMS = 20  # per kind (datasets, pipelines, runs); the oldest is evicted
 SAMPLE_ROWS = 3
 MAX_SUMMARY_FEATURES = 20
 
-#: Small real-world example datasets bundled with scikit-learn (UCI, CC BY 4.0). The class
+#: Small real-world example datasets bundled with scikit-learn or ml2dac (UCI, CC BY 4.0). The class
 #: labels are used only as ground truth for ARI, never as a feature.
 EXAMPLES: dict[str, tuple[str, Any]] = {
     "iris": ("Iris (UCI, via scikit-learn)", sk_datasets.load_iris),
@@ -58,6 +59,7 @@ EXAMPLES: dict[str, tuple[str, Any]] = {
         "Breast Cancer Wisconsin Diagnostic / WDBC (UCI, via scikit-learn)",
         sk_datasets.load_breast_cancer,
     ),
+    "zoo": ("Zoo (UCI, shipped with ml2dac)", load_zoo),
 }
 
 GUIDE = """\

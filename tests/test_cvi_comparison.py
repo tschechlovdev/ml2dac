@@ -14,7 +14,7 @@ from ml2dac.ui.data_generator import EXAMPLES, load_example
 @pytest.mark.parametrize("name", sorted(EXAMPLES))
 def test_examples_load_with_ground_truth(name) -> None:
     df, y = load_example(name)
-    assert len(df) == len(y) >= 150
+    assert len(df) == len(y) >= 100  # smallest example: Zoo with 101 animals
     assert df.select_dtypes("number").shape[1] == df.shape[1]  # numeric features only
     assert not df.isna().any().any()
     assert len(np.unique(y)) >= 2

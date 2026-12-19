@@ -224,9 +224,15 @@ EXAMPLES: dict[str, ExampleInfo] = {
         "load_iris",
         "150 flowers, 4 measurements in cm, 3 species.",
     ),
+    "zoo": ExampleInfo(
+        "Zoo (UCI)",
+        "load_zoo",
+        "101 animals, 15 yes/no attributes and the number of legs, 7 animal types.",
+    ),
 }
 EXAMPLE_SOURCE = (
-    "UCI Machine Learning Repository (CC BY 4.0), as shipped with scikit-learn (sklearn.datasets)."
+    "UCI Machine Learning Repository (CC BY 4.0), as shipped with scikit-learn "
+    "(sklearn.datasets) or with ml2dac (Zoo)."
 )
 
 
@@ -236,5 +242,8 @@ def load_example(name: str) -> tuple[pd.DataFrame, np.ndarray]:
 
     if name not in EXAMPLES:
         raise ValueError(f"Unknown example '{name}'. Choose from {list(EXAMPLES)}.")
-    bunch = getattr(datasets, EXAMPLES[name].loader)(as_frame=True)
+    from ml2dac.utils import datasets as own
+
+    loader = getattr(datasets, EXAMPLES[name].loader, None) or getattr(own, EXAMPLES[name].loader)
+    bunch = loader(as_frame=True)
     return bunch.data.reset_index(drop=True), bunch.target.to_numpy()
