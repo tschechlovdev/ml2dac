@@ -1,0 +1,36 @@
+name: Demo paper
+
+# Manually triggered: recomputes the scenario numbers (S1, S2) and the data figures
+# (Figs. 2 and 3) of the demo paper and uploads them as an artifact.
+on:
+  workflow_dispatch:
+    inputs:
+      seeds:
+        description: "Comma-separated seeds"
+        default: "0,1,2,3,4"
+
+permissions:
+  contents: read
+
+jobs:
+  reproduce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -e ".[paper]"
+      - name: Scenario numbers and figures
+        env:
+          SEEDS: ${{ inputs.seeds }}
+        run: |
+          python -m ml2dac.experiments.demo_paper --out paper_results --seeds "$SEEDS"
+          python paper/fig_architecture.py paper_results/fig_architecture.pdf
+      - run: cat paper_results/numbers.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: demo-paper
+          path: paper_results/
